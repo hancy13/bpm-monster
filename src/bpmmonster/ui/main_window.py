@@ -160,6 +160,8 @@ class MainWindow(QMainWindow):
         self.next_card = NextTracksCard(self.conn)
         self.next_card.picked.connect(self._jump_to)
         self.next_card.current_view_ids = lambda: [self.model.row_at(i).id for i in range(self.model.rowCount())]
+        self.next_card.target_list_name = lambda: self._target_list()[1]
+        self.next_card.add_after.connect(self._add_suggestion)
         cards = QHBoxLayout()
         cards.setSpacing(12)
         cards.addWidget(self.detail, 2)
@@ -314,6 +316,22 @@ class MainWindow(QMainWindow):
         locked = set(M.locks(self.conn, mix).values())
         trans = {t.to_id: t for t in lib.mix_transitions(self.conn, mix)}
         return {tid: (i, tid in locked, trans.get(tid)) for i, tid in enumerate(order, start=1)}
+
+    def _target_list(self) -> tuple[int | None, str | None]:
+        """The open playlist or mix that suggestions can be added to."""
+        if self.view.kind != "list":
+            return None, None
+        l = next((l for l in LS.all_lists(self.conn) if l.id == self.view.id), None)
+        return (l.id, l.name) if l and l.kind in ("playlist", "mix") else (None, None)
+
+    def _add_suggestion(self, track_id: int) -> None:
+        lid, _ = self._target_list()
+        if lid is None:
+            return
+        anchor = self.detail.track_id
+        LS.insert_after(self.conn, lid, anchor, track_id)
+        self.sidebar.reload()
+        self.refresh(keep_id=track_id)  # select the added track: its own suggestions come next
 
     def show_curve(self) -> None:
         mix = self._current_mix()

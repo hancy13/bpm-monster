@@ -199,3 +199,15 @@ def move_tracks(conn: sqlite3.Connection, list_id: int, track_ids: list[int], to
     with conn:
         conn.executemany("UPDATE list_tracks SET position = ? WHERE list_id = ? AND track_id = ?",
                          [(i, list_id, t) for i, t in enumerate(new)])
+
+
+def insert_after(conn: sqlite3.Connection, list_id: int, anchor_id: int | None, track_id: int) -> None:
+    """Put `track_id` right after `anchor_id` (or at the end if the anchor isn't in the list).
+    A track already in the list moves there instead of being added twice."""
+    add_tracks(conn, list_id, [track_id])
+    order = [t for t in list_track_ids(conn, list_id) if t != track_id]
+    at = order.index(anchor_id) + 1 if anchor_id in order else len(order)
+    order.insert(at, track_id)
+    with conn:
+        conn.executemany("UPDATE list_tracks SET position = ? WHERE list_id = ? AND track_id = ?",
+                         [(i, list_id, t) for i, t in enumerate(order)])

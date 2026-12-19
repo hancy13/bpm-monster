@@ -266,14 +266,17 @@ class DetailPanel(QFrame):
 
 
 class NextTracksCard(QFrame):
-    """Best next tracks for the selected one. Click a row to jump to it."""
+    """Best next tracks for the selected one. Click a row to jump to it; + puts it after the
+    selected track in the open playlist or mix."""
     picked = Signal(int)
+    add_after = Signal(int)
 
     def __init__(self, conn: sqlite3.Connection):
         super().__init__()
         self.setObjectName("card")
         self.conn = conn
         self.current_view_ids = lambda: None  # set by the window: ids in the list being viewed
+        self.target_list_name = lambda: None  # set by the window: open playlist/mix name, if any
         self.track_id: int | None = None
         title = QLabel("Best next tracks")
         title.setObjectName("title")
@@ -361,8 +364,10 @@ class NextTracksCard(QFrame):
             self.note.setText("Nothing within 10% BPM of this track here. Try another source.")
             return
         self.note.setText("Hover a score for its breakdown: key, BPM, tags")
-        for j, h in enumerate(("Track", "BPM", "Key", "Heard", "Score")):
+        for j, h in enumerate(("Track", "BPM", "Key", "Heard", "Score", "")):
             self.grid.addWidget(_muted(h), 0, j)
+        target = self.target_list_name()
+        in_list = set(self.current_view_ids() or []) if target else set()
         for i, n in enumerate(nxt, start=1):
             name = QPushButton(n.row.title)
             name.setObjectName("link")
@@ -389,4 +394,17 @@ class NextTracksCard(QFrame):
             box.addWidget(pill)
             box.addStretch(1)
             self.grid.addLayout(box, i, 4)
+            plus = QPushButton("✓" if n.row.id in in_list else "+")  # ✓ = already in the list
+            plus.setObjectName("addBtn")
+            plus.setFixedSize(26, 26)
+            plus.setCursor(Qt.PointingHandCursor)
+            if not target:
+                plus.setEnabled(False)
+                plus.setToolTip("Open a playlist or mix to add tracks to it")
+            elif n.row.id in in_list:
+                plus.setToolTip(f"Already in {target}. Click to move it right after the selected track")
+            else:
+                plus.setToolTip(f"Add to {target}, right after the selected track")
+            plus.clicked.connect(lambda _=False, tid=n.row.id: self.add_after.emit(tid))
+            self.grid.addWidget(plus, i, 5)
         self.grid.setColumnStretch(0, 3)
