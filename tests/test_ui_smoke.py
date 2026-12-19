@@ -96,7 +96,7 @@ def test_tags_hard_cut_and_settings_dialog(tmp_path, qtbot, monkeypatch):
     dlg.spins["key"].setValue(55)
     dlg.keylock.setChecked(True)
     dlg.save()
-    assert settings.weights() == Weights(key=55, bpm=30, energy=15, tags=15)
+    assert settings.weights() == Weights(key=55, bpm=30, energy=0, tags=15)  # energy is switched off
     assert settings.stretch_mode() == "keylock"
     win.close()
 
@@ -113,7 +113,10 @@ def test_build_mix_from_ui(tmp_path, qtbot):
     s = M.MixSettings(start_bpm=90, end_bpm=125, length=2, pool="self")
     win.run_mix_build(mix, s, budget_s=0.2, wait=True)   # synchronous for tests
     assert len(LS.list_track_ids(win.conn, mix)) == 2
-    assert win.card_stack.currentWidget() is win.mix_card
+    assert win.card_stack.currentWidget() is win.next_card  # best next stays visible in mixes
+    assert not win.act_curve.isHidden()
+    win.show_curve()
+    assert not win.curve_window.isHidden()
     assert win.model.columns()[0] == "#"
     assert win.model.columnCount() == len(win.model.columns())
     first = LS.list_track_ids(win.conn, mix)[0]

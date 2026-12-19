@@ -7,7 +7,13 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from bpmmonster.library import FLAG_LABELS, CHECK_FLAGS, TrackRow
 from bpmmonster.model.values import Flag
 
-COLUMNS = ("", "Title", "Artist", "BPM", "Key", "Heard key", "Energy", "Time", "Tags", "Check")
+from bpmmonster.harmony.scoring import ENERGY_ENABLED
+
+# Heard key and time signature live in the song card; 3/4 tracks also get a pill in Check.
+COLUMNS = tuple(c for c in ("", "Title", "Artist", "Album", "BPM", "Key", "Energy", "Tags", "Check")
+                if ENERGY_ENABLED or c != "Energy")
+MIX_COLUMNS = ("#",) + tuple(c for c in ("", "Title", "Artist", "BPM", "Key", "Energy", "Tags", "Check")
+                             if ENERGY_ENABLED or c != "Energy")
 LOCK = "🔒"
 ID_ROLE = Qt.UserRole + 1
 SORT_ROLE = Qt.UserRole + 2
@@ -23,6 +29,8 @@ CHECK_PILLS = {
 
 def _check_pills(r: TrackRow) -> list[tuple[str, str]]:
     pills = [] if r.status == "ok" else [(r.status, "danger")]
+    if r.time_signature != "4/4":
+        pills.append((r.time_signature, "accent"))
     pills += [(CHECK_PILLS[f], "warn") for f in r.flags if f in CHECK_PILLS]
     if not pills and r.manual:
         pills.append(("manual", "ok"))
@@ -68,7 +76,7 @@ class TrackTableModel(QAbstractTableModel):
         self._mix: dict | None = None   # track_id -> (position, locked, Transition | None)
 
     def columns(self) -> tuple[str, ...]:
-        return ("#",) + COLUMNS if self._mix is not None else COLUMNS
+        return MIX_COLUMNS if self._mix is not None else COLUMNS
 
     def set_mix_info(self, info: dict | None) -> None:
         """Mix overlay: position column, lock badge, heard key and score of the transition in."""
@@ -153,6 +161,8 @@ class TrackTableModel(QAbstractTableModel):
             return LOCK
         if name == "":
             return "🗎" if r.has_audio else "☁"
+        if name == "Album":
+            return r.album or ""
         if name == "Artist":
             return r.artist
         if name == "Title":
@@ -167,8 +177,8 @@ class TrackTableModel(QAbstractTableModel):
             return r.key or "–"
         if name == "Energy":
             return self._mark(f"{float(r.energy):.0f}" if r.energy else None, "energy", r)
-        if name == "Time":
-            return r.time_signature
+        if name == "Time":  # 4/4 is the assumption, not a measurement: only show what differs
+            return "" if r.time_signature == "4/4" else r.time_signature
         if name == "Tags":
             return ", ".join(r.tags)
         return _check_text(r)

@@ -48,7 +48,11 @@ def weights():
     from bpmmonster.harmony.scoring import Weights
     w = load().get("score_weights") or {}
     d = Weights()
-    return Weights(**{k: float(w.get(k, getattr(d, k))) for k in ("key", "bpm", "energy", "tags")})
+    from bpmmonster.harmony.scoring import ENERGY_ENABLED
+    out = {k: float(w.get(k, getattr(d, k))) for k in ("key", "bpm", "energy", "tags")}
+    if not ENERGY_ENABLED:
+        out["energy"] = 0.0
+    return Weights(**out)
 
 
 def set_weights(w) -> None:

@@ -25,4 +25,4 @@ def test_edge_cases():
     assert targets(120, 130, 0, "linear") == []
     with pytest.raises(ValueError):
         targets(120, 130, 4, "zigzag")
-    assert set(SHAPES) == {"linear", "slow climb", "plateau then rise"}
+    assert set(SHAPES) >= {"linear", "slow climb", "plateau then rise", "best match (any BPM)"}

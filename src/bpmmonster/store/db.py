@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS tracks (
   id INTEGER PRIMARY KEY,
   title TEXT NOT NULL DEFAULT '',
   artist TEXT NOT NULL DEFAULT '',
+  album TEXT,
   duration REAL,
   path TEXT UNIQUE,
   file_hash TEXT,
@@ -109,5 +110,8 @@ def connect(path: str | Path) -> sqlite3.Connection:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(sources)")}
     if "meta" not in cols:
         conn.execute("ALTER TABLE sources ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'")
+        conn.commit()
+    if "album" not in {r[1] for r in conn.execute("PRAGMA table_info(tracks)")}:
+        conn.execute("ALTER TABLE tracks ADD COLUMN album TEXT")
         conn.commit()
     return conn

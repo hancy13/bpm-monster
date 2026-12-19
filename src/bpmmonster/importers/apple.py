@@ -18,6 +18,7 @@ class AppleTrack:
     genre: str | None
     bpm: float | None
     path: str | None          # local file that exists right now, else None (☁️)
+    album: str | None = None
 
 
 @dataclass(frozen=True)
@@ -55,7 +56,8 @@ def parse_library(xml_path: str | Path) -> AppleLibrary:
             track_id=tid, persistent_id=str(t.get("Persistent ID", tid)),
             title=t.get("Name", "") or "", artist=t.get("Artist", "") or t.get("Album Artist", "") or "",
             duration=ms / 1000.0 if ms else None, genre=t.get("Genre"),
-            bpm=float(t["BPM"]) if t.get("BPM") else None, path=_local_path(t.get("Location")))
+            bpm=float(t["BPM"]) if t.get("BPM") else None, path=_local_path(t.get("Location")),
+            album=t.get("Album") or None)
     playlists = []
     for p in data.get("Playlists", []):
         if p.get("Master") or p.get("Distinguished Kind") or p.get("Folder"):

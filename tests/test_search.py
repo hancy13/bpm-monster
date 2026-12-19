@@ -55,3 +55,17 @@ def test_improves_on_greedy_and_is_fast():
     assert elapsed < 3.0
     assert len(res.order) == 43 and len(set(res.order)) == 43
     assert res.cost <= res.greedy_cost
+
+
+def test_best_match_ignores_start_and_end_bpm():
+    from bpmmonster.harmony.scoring import TrackFacts
+    from bpmmonster.ordering.curve import BEST_MATCH, RISING
+    from bpmmonster.ordering.search import MixRequest, build_order
+    pool = {i: f(b, energy=None) for i, b in enumerate([120, 121, 122, 123, 124])}
+    # a curve from 90 to 170 would be impossible; best match just chains them
+    res = build_order(pool, MixRequest(90, 170, 5, BEST_MATCH, budget_s=0.3))
+    assert sorted(res.order) == [0, 1, 2, 3, 4]
+    assert res.targets == [pool[t].bpm for t in res.order]
+    rising = build_order(pool, MixRequest(170, 90, 5, RISING, budget_s=0.3))
+    bpms = [pool[t].bpm for t in rising.order]
+    assert bpms == sorted(bpms)

@@ -21,6 +21,7 @@ def run(db_path: Path) -> int:
     win = MainWindow(db_path)
     win.resize(1320, 800)
     win.show()
+    win.backfill_albums_if_needed()
     win.update_banner.check()  # background; silent when offline or up to date
     return app.exec()
 

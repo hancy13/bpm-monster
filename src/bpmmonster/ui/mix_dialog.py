@@ -35,6 +35,9 @@ class MixDialog(QDialog):
         self.shape = QComboBox()
         self.shape.addItems(SHAPES)
         self.shape.setCurrentText(current.shape if current.shape in SHAPES else SHAPES[0])
+        self.shape.setToolTip("Curves go from Start to End BPM. 'Best match' ignores them and just "
+                              "chains the tracks that mix best into each other.")
+        self.shape.currentTextChanged.connect(self._shape_changed)
         self.energy = QCheckBox("Energy rising")
         self.energy.setChecked(current.energy_rising)
         self.search_time = QSpinBox()
@@ -49,7 +52,11 @@ class MixDialog(QDialog):
         form.addRow("End BPM", self.end)
         form.addRow("Tracks", self.length)
         form.addRow("Shape", self.shape)
-        form.addRow("", self.energy)
+        from bpmmonster.harmony.scoring import ENERGY_ENABLED
+        if ENERGY_ENABLED:
+            form.addRow("", self.energy)
+        else:
+            self.energy.hide()
         form.addRow("Search time", self.search_time)
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         btns.accepted.connect(self.accept)
@@ -61,6 +68,13 @@ class MixDialog(QDialog):
         self.pool.currentIndexChanged.connect(self._update_warning)
         self.length.valueChanged.connect(self._update_warning)
         self._update_warning()
+        self._shape_changed(self.shape.currentText())
+
+    def _shape_changed(self, shape: str) -> None:
+        from bpmmonster.ordering.curve import FREE_SHAPES
+        free = shape in FREE_SHAPES
+        self.start.setEnabled(not free)
+        self.end.setEnabled(not free)
 
     @staticmethod
     def _bpm(v: float) -> QDoubleSpinBox:

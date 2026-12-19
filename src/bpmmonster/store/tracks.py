@@ -24,8 +24,9 @@ def upsert_file_track(conn: sqlite3.Connection, info: FileInfoLike) -> tuple[int
     if row:
         conn.execute(
             "UPDATE tracks SET file_hash = ?, duration = ?, genre = COALESCE(genre, ?), "
+            "album = COALESCE(?, album), "
             "status = CASE WHEN status = 'missing' THEN 'ok' ELSE status END WHERE id = ?",
-            (info.file_hash, info.duration, info.genre, row["id"]),
+            (info.file_hash, info.duration, info.genre, getattr(info, "album", None), row["id"]),
         )
         return row["id"], "updated"
     for cand in conn.execute("SELECT id, path FROM tracks WHERE file_hash = ?", (info.file_hash,)):
@@ -36,8 +37,8 @@ def upsert_file_track(conn: sqlite3.Connection, info: FileInfoLike) -> tuple[int
             )
             return cand["id"], "relinked"
     cur = conn.execute(
-        "INSERT INTO tracks (title, artist, duration, path, file_hash, genre) VALUES (?, ?, ?, ?, ?, ?)",
-        (info.title, info.artist, info.duration, info.path, info.file_hash, info.genre),
+        "INSERT INTO tracks (title, artist, duration, path, file_hash, genre, album) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (info.title, info.artist, info.duration, info.path, info.file_hash, info.genre, getattr(info, "album", None)),
     )
     return cur.lastrowid, "added"
 
@@ -90,7 +91,18 @@ def get_resolved(conn: sqlite3.Connection, track_id: int) -> dict[str, Resolved]
     }
 
 
-def tracks_needing_analysis(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+def tracks_needing_analysis(conn: sqlite3.Connection, only_ids=None, force: bool = False) -> list[sqlite3.Row]:
+    """Local tracks to analyse. With `only_ids` + `force`, exactly those (that have a file)."""
+    if only_ids is not None:
+        ids = list(only_ids)
+        if not ids:
+            return []
+        if force:
+            marks = ",".join("?" * len(ids))
+            return conn.execute(f"SELECT id, path, file_hash FROM tracks WHERE path IS NOT NULL "
+                                f"AND status != 'missing' AND id IN ({marks}) ORDER BY id", ids).fetchall()
+        wanted = set(ids)
+        return [r for r in tracks_needing_analysis(conn) if r["id"] in wanted]
     return conn.execute(
         "SELECT id, path, file_hash FROM tracks WHERE path IS NOT NULL AND status != 'missing' "
         "AND (analyzed_hash IS NULL OR analyzed_hash != file_hash "
@@ -153,7 +165,7 @@ META_ID_COLUMNS = {"spotify": "spotify_id", "apple": "apple_id"}
 
 
 def upsert_meta_track(conn: sqlite3.Connection, kind: str, ext_id: str, title: str, artist: str,
-                      duration: float | None, genre: str | None) -> tuple[int, str]:
+                      duration: float | None, genre: str | None, album: str | None = None) -> tuple[int, str]:
     """A track known from a streaming service. Returns (track_id, 'added' | 'updated')."""
     col = META_ID_COLUMNS.get(kind)
     if col is None:
@@ -161,8 +173,9 @@ def upsert_meta_track(conn: sqlite3.Connection, kind: str, ext_id: str, title: s
     row = conn.execute(f"SELECT id FROM tracks WHERE {col} = ?", (ext_id,)).fetchone()
     if row:
         conn.execute("UPDATE tracks SET title = ?, artist = ?, duration = COALESCE(?, duration), "
-                     "genre = COALESCE(?, genre) WHERE id = ?", (title, artist, duration, genre, row["id"]))
+                     "genre = COALESCE(?, genre), album = COALESCE(?, album) WHERE id = ?",
+                     (title, artist, duration, genre, album, row["id"]))
         return row["id"], "updated"
-    cur = conn.execute(f"INSERT INTO tracks (title, artist, duration, genre, {col}) VALUES (?, ?, ?, ?, ?)",
-                       (title, artist, duration, genre, ext_id))
+    cur = conn.execute(f"INSERT INTO tracks (title, artist, duration, genre, album, {col}) VALUES (?, ?, ?, ?, ?, ?)",
+                       (title, artist, duration, genre, album, ext_id))
     return cur.lastrowid, "added"

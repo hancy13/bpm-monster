@@ -48,8 +48,9 @@ def import_folder(conn: sqlite3.Connection, root: str | Path) -> ImportReport:
 
 
 def analyze_pending(conn: sqlite3.Connection, workers: int | None = None,
-                    on_result: Callable[[AnalysisResult], None] | None = None) -> list[AnalysisResult]:
-    rows = T.tracks_needing_analysis(conn)
+                    on_result: Callable[[AnalysisResult], None] | None = None,
+                    only_ids=None, force: bool = False) -> list[AnalysisResult]:
+    rows = T.tracks_needing_analysis(conn, only_ids, force)
     by_path = {r["path"]: (r["id"], r["file_hash"]) for r in rows}
     def store(r: AnalysisResult) -> None:
         # Saved one by one, so a crash mid-scan keeps everything analysed so far.
@@ -147,12 +148,12 @@ def import_apple(conn: sqlite3.Connection, xml_path, playlist_ids: list[str]) ->
                     except Exception as exc:  # unreadable file: keep it as metadata only
                         rep.failed.append((t.path, f"{type(exc).__name__}: {exc}"))
                         tid, how = T.upsert_meta_track(conn, "apple", t.persistent_id, t.title, t.artist,
-                                                       t.duration, t.genre)
+                                                       t.duration, t.genre, t.album)
                         rep.cloud += 1
                     else:
                         # the XML holds the user's curated names; the file may have no tags at all
                         info = replace(info, title=t.title or info.title, artist=t.artist or info.artist,
-                                       genre=t.genre or info.genre)
+                                       genre=t.genre or info.genre, album=t.album or info.album)
                         tid, how = T.upsert_file_track(conn, info)
                         rep.files += 1
                         if t.bpm:
@@ -160,7 +161,7 @@ def import_apple(conn: sqlite3.Connection, xml_path, playlist_ids: list[str]) ->
                                                                  FILE_TAG_CONF))
                 else:
                     tid, how = T.upsert_meta_track(conn, "apple", t.persistent_id, t.title, t.artist,
-                                                   t.duration, t.genre)
+                                                   t.duration, t.genre, t.album)
                     rep.cloud += 1
             rep.added += how == "added"
             ids.append(tid)
@@ -180,7 +181,8 @@ def import_spotify_playlist(conn: sqlite3.Connection, playlist, tracks) -> Strea
     ids = []
     with conn:
         for t in tracks:
-            tid, how = T.upsert_meta_track(conn, "spotify", t.id, t.title, t.artist, t.duration, None)
+            tid, how = T.upsert_meta_track(conn, "spotify", t.id, t.title, t.artist, t.duration, None,
+                                         getattr(t, "album", None))
             rep.added += how == "added"
             rep.cloud += 1
             ids.append(tid)
@@ -193,3 +195,21 @@ def import_spotify_playlist(conn: sqlite3.Connection, playlist, tracks) -> Strea
         for tid in ids:
             resolve_track(conn, tid)
     return rep
+
+
+def backfill_albums(conn: sqlite3.Connection) -> int:
+    """Read the album from the file tags of local tracks imported before albums were stored."""
+    from bpmmonster.importers.folder import read_file_info
+    n = 0
+    rows = conn.execute("SELECT id, path FROM tracks WHERE album IS NULL AND path IS NOT NULL "
+                        "AND status != 'missing'").fetchall()
+    for r in rows:
+        try:
+            album = read_file_info(r["path"]).album
+        except Exception:
+            continue
+        if album:
+            with conn:
+                conn.execute("UPDATE tracks SET album = ? WHERE id = ?", (album, r["id"]))
+            n += 1
+    return n

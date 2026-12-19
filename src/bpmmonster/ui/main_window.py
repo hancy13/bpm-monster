@@ -25,6 +25,7 @@ from bpmmonster.ui.jobs import (analyze_job, apple_job, lookup_job, mix_job, sca
 from bpmmonster.ui.curve_chart import MixCard
 from bpmmonster.ui.sidebar import TRACKS_MIME
 from bpmmonster.store import mixes as M
+from bpmmonster.store import tracks as T
 from bpmmonster.ordering.curve import targets
 from bpmmonster.ui import theme
 from bpmmonster.ui.track_model import COLUMNS, ID_ROLE, PILL_TEXT_ROLE, PILLS_ROLE, SORT_ROLE, TrackTableModel
@@ -92,6 +93,8 @@ class MainWindow(QMainWindow):
         self.act_analyze = self._tool("∿  Analyze", self.analyze)
         self.act_lookup = self._tool("⌕  Online lookup", self.online_lookup)
         self.act_build = self._tool("⇄  Build mix order", self.build_mix_order)
+        self.act_curve = self._tool("📈  BPM curve", self.show_curve)
+        self.act_curve.setToolTip("Open this mix's BPM curve, regenerate and export")
         more = QToolButton()
         more.setText("⋯")
         more.setObjectName("more")
@@ -105,6 +108,7 @@ class MainWindow(QMainWindow):
         for b in (self.act_import, self.act_spotify, self.act_apple, self.act_analyze, self.act_lookup):
             tools.addWidget(b)
         tools.addStretch(1)
+        tools.addWidget(self.act_curve)
         tools.addWidget(self.act_build)
         tools.addWidget(more)
 
@@ -155,16 +159,22 @@ class MainWindow(QMainWindow):
         self.detail.changed.connect(self._track_changed)
         self.next_card = NextTracksCard(self.conn)
         self.next_card.picked.connect(self._jump_to)
+        self.next_card.current_view_ids = lambda: [self.model.row_at(i).id for i in range(self.model.rowCount())]
         cards = QHBoxLayout()
         cards.setSpacing(12)
-        cards.addWidget(self.detail, 1)
+        cards.addWidget(self.detail, 2)
+        # The BPM curve opens in its own window (📈 BPM curve), so best next tracks stay visible in mixes.
+        from PySide6.QtWidgets import QDialog, QVBoxLayout as _VBox
         self.mix_card = MixCard()
         self.mix_card.regenerate.connect(self.regenerate_mix)
         self.mix_card.export.connect(self.export_mix)
+        self.curve_window = QDialog(self)
+        self.curve_window.setWindowTitle("BPM curve")
+        self.curve_window.resize(620, 360)
+        _VBox(self.curve_window).addWidget(self.mix_card)
         self.card_stack = QStackedWidget()
         self.card_stack.addWidget(self.next_card)
-        self.card_stack.addWidget(self.mix_card)
-        cards.addWidget(self.card_stack, 1)
+        cards.addWidget(self.card_stack, 3)  # best next tracks: the main tool, so wider
         cards_w = QWidget()
         cards_w.setLayout(cards)
         cards.setContentsMargins(0, 0, 0, 0)
@@ -189,9 +199,9 @@ class MainWindow(QMainWindow):
         vsplit = QSplitter(Qt.Vertical)
         vsplit.addWidget(self.stack)
         vsplit.addWidget(cards_w)
-        vsplit.setStretchFactor(0, 3)
-        vsplit.setStretchFactor(1, 2)
-        vsplit.setSizes([430, 300])
+        vsplit.setStretchFactor(0, 1)
+        vsplit.setStretchFactor(1, 1)
+        vsplit.setSizes([360, 400])
 
         center = QWidget()
         center.setObjectName("panel")
@@ -231,18 +241,31 @@ class MainWindow(QMainWindow):
         self._set_widths()
 
     def _set_widths(self) -> None:
-        widths = (34, 260, 190, 90, 60, 80, 64, 56, 120)
-        if self.model.columns()[0] == "#":
-            widths = (36,) + widths
-        for i, w in enumerate(widths):
-            self.table.setColumnWidth(i, w)
+        width = {"#": 36, "": 34, "Title": 250, "Artist": 180, "Album": 190, "BPM": 90, "Key": 60,
+                 "Heard key": 80, "Energy": 64, "Tags": 120}
+        for i, name in enumerate(self.model.columns()):
+            if name in width:
+                self.table.setColumnWidth(i, width[name])
 
     def _apply_delegates(self) -> None:
         cols = self.model.columns()
         for i in range(len(cols)):
             self.table.setItemDelegateForColumn(i, None)
-        for name in ("BPM", "Time", "Check"):
-            self.table.setItemDelegateForColumn(cols.index(name), self.pill_delegate)
+        for name in ("BPM", "Check"):
+            if name in cols:
+                self.table.setItemDelegateForColumn(cols.index(name), self.pill_delegate)
+
+    def backfill_albums_if_needed(self) -> None:
+        """One-off after updating: read album names from the files of tracks imported before."""
+        missing = self.conn.execute("SELECT 1 FROM tracks WHERE album IS NULL AND path IS NOT NULL "
+                                    "AND status != 'missing' LIMIT 1").fetchone()
+        if missing is None:
+            return
+
+        def job(conn, progress):
+            from bpmmonster.pipeline import backfill_albums
+            return f"Album names added for {backfill_albums(conn)} tracks"
+        self._run(job, "Reading album names from your files…")
 
     def _current_mix(self) -> int | None:
         if self.view.kind != "list":
@@ -261,8 +284,10 @@ class MainWindow(QMainWindow):
         if was_mix != (mix is not None):
             self._apply_delegates()
             self._set_widths()
-        self.card_stack.setCurrentWidget(self.mix_card if mix is not None else self.next_card)
         self.act_build.setEnabled(mix is not None)
+        self.act_curve.setVisible(mix is not None)
+        if mix is None:
+            self.curve_window.hide()
         self.act_build.setToolTip("Order this mix along a BPM curve" if mix is not None
                                   else "Select or create a mix first")
         if mix is not None:
@@ -290,11 +315,28 @@ class MainWindow(QMainWindow):
         trans = {t.to_id: t for t in lib.mix_transitions(self.conn, mix)}
         return {tid: (i, tid in locked, trans.get(tid)) for i, tid in enumerate(order, start=1)}
 
+    def show_curve(self) -> None:
+        mix = self._current_mix()
+        if mix is None:
+            return
+        self._update_mix_card(mix)
+        self.curve_window.show()
+        self.curve_window.raise_()
+        self.curve_window.activateWindow()
+
     def _update_mix_card(self, mix: int) -> None:
         s = M.get_settings(self.conn, mix)
         bpms = [float(r.bpm) for r in lib.track_rows(self.conn, "", False, lib.View("list", mix)) if r.bpm]
-        self.mix_card.chart.set_data(targets(s.start_bpm, s.end_bpm, len(bpms), s.shape) if len(bpms) > 1 else [],
-                                     bpms)
+        from bpmmonster.ordering.curve import FREE_SHAPES
+        if len(bpms) < 2:
+            tg = []
+        elif s.shape in FREE_SHAPES:  # no target curve: the dashed line follows the mix itself
+            tg = bpms
+        else:
+            tg = targets(s.start_bpm, s.end_bpm, len(bpms), s.shape)
+        self.mix_card.chart.set_data(tg, bpms)
+        name = self._view_name(self.view) if self.view.kind == "list" else ""
+        self.curve_window.setWindowTitle(f"BPM curve · {name}" if name else "BPM curve")
         self.mix_card.notes.setText(self._mix_notes.get(mix, ""))
 
     def _reorder(self, ids: list[int], row: int) -> None:
@@ -376,7 +418,12 @@ class MainWindow(QMainWindow):
                 menu.addAction("Lock position", lambda: self._set_locks(mix, ids, True))
             if any(t in locked for t in ids):
                 menu.addAction("Unlock", lambda: self._set_locks(mix, ids, False))
+        n = f"{len(ids)} song{'s' if len(ids) > 1 else ''}"
+        menu.addSeparator()
+        menu.addAction(f"Look up online ({n})", lambda: self._lookup(ids, True))
+        menu.addAction(f"Analyze audio ({n})", lambda: self._analyze_selected(ids))
         if self.view.kind == "list":
+            menu.addSeparator()
             menu.addAction("Remove from this list", lambda: self._remove_from_view(ids))
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
@@ -393,6 +440,7 @@ class MainWindow(QMainWindow):
     def _remove_from_view(self, ids: list[int]) -> None:
         LS.remove_tracks(self.conn, self.view.id, ids)
         self.sidebar.reload()
+        self.next_card.reload_sources()
         self.refresh()
 
     def select_track(self, track_id: int) -> None:
@@ -402,15 +450,25 @@ class MainWindow(QMainWindow):
         idx = self.proxy.mapFromSource(self.model.index(src_row, 0))
         self.table.selectRow(idx.row())
         self.table.scrollTo(idx)
-        self.detail.show_track(track_id)
-        self.next_card.show_track(track_id)
+        self._show_selected(track_id)
 
     def _selection_changed(self, *_):
         rows = self.table.selectionModel().selectedRows()
         if rows:
-            tid = self.proxy.data(rows[0], ID_ROLE)
-            self.detail.show_track(tid)
-            self.next_card.show_track(tid)
+            self._show_selected(self.proxy.data(rows[0], ID_ROLE))
+
+    def _show_selected(self, tid: int) -> None:
+        self.detail.show_track(tid)
+        self.detail.set_heard_key(self._heard_key_in_mix(tid))
+        self.next_card.show_track(tid)
+
+    def _heard_key_in_mix(self, tid: int) -> str | None:
+        """In a mix, the key this track is heard in after stretching to the mix tempo."""
+        info = self.model._mix.get(tid) if self.model._mix is not None else None
+        trans = info[2] if info else None
+        if trans is None or not trans.heard_key:
+            return None
+        return trans.heard_key + (" (slightly detuned)" if trans.score.detuned else "")
 
     def _track_changed(self, track_id: int) -> None:
         self.refresh(keep_id=track_id)
@@ -443,6 +501,7 @@ class MainWindow(QMainWindow):
     def _job_done(self, msg: str, ok: bool) -> None:
         self.progress.hide()
         self.sidebar.reload()
+        self.next_card.reload_sources()
         for b in self._job_buttons():
             b.setEnabled(True)
         self.refresh()
@@ -561,13 +620,36 @@ class MainWindow(QMainWindow):
         self._run(analyze_job(), "Analysing tracks that are new or changed…")
 
     def online_lookup(self) -> None:
+        """Ask what to look up: the whole library, the list being viewed, or the selected songs."""
+        menu = QMenu(self)
+        menu.addAction("Whole library (tracks not looked up yet)", lambda: self._lookup(None, False))
+        view_ids = [self.model.row_at(i).id for i in range(self.model.rowCount())]
+        name = self._view_name(self.view)
+        menu.addAction(f"List I'm viewing: {name} ({len(view_ids)})", lambda: self._lookup(view_ids, False))
+        sel = self.selected_ids()
+        a = menu.addAction(f"Selected songs ({len(sel)}), even if looked up before",
+                           lambda: self._lookup(sel, True))
+        a.setEnabled(bool(sel))
+        menu.exec(self.act_lookup.mapToGlobal(self.act_lookup.rect().bottomLeft()))
+
+    def _lookup(self, ids: list[int] | None, force: bool) -> None:
         key = settings.getsongbpm_key()
         if not key:
             self.open_settings()
             key = settings.getsongbpm_key()
             if not key:
                 return
-        self._run(lookup_job(GetSongBPM(key)), "Looking up BPMs online, one track at a time…", live=True)
+        what = "selected songs" if force else ("this list" if ids is not None else "your library")
+        self._run(lookup_job(GetSongBPM(key), only_ids=ids, force=force),
+                  f"Looking up BPMs online for {what}, one track at a time…", live=True)
+
+    def _analyze_selected(self, ids: list[int]) -> None:
+        local = [t for t in ids if (T.get_track(self.conn, t) or {})["path"]]
+        if not local:
+            QMessageBox.information(self, "BPM Monster", "These songs have no audio file to analyse. "
+                                    "Add the files with Import folder, or use Look up online.")
+            return
+        self._run(analyze_job(only_ids=local, force=True), f"Analysing {len(local)} selected songs…", live=True)
 
     # --- mixes ------------------------------------------------------------
     def build_mix_order(self) -> None:
@@ -632,7 +714,7 @@ class MainWindow(QMainWindow):
     def about(self) -> None:
         from bpmmonster import __version__
         QMessageBox.about(self, "About BPM Monster",
-                          f"BPM Monster {__version__}\n\nBPM, key and energy for your DJ library, "
+                          f"BPM Monster {__version__}\n\nBPM and key for your DJ library, "
                           f"with sources and confidence.\n\n{ATTRIBUTION}")
 
     def closeEvent(self, event) -> None:

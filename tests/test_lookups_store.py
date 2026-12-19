@@ -49,3 +49,26 @@ def test_list_suggestions(tmp_path):
     rows = L.list_suggestions(conn, SRC)
     assert [r["track_id"] for r in rows] == [a]
     assert rows[0]["hit_title"] == "Hung Up (Remix)"
+
+
+def test_needing_lookup_limited_to_ids_and_forced(tmp_path):
+    from bpmmonster.store import db, lookups as L
+    conn = db.connect(tmp_path / "x.sqlite")
+    with conn:
+        a = conn.execute("INSERT INTO tracks (title, artist) VALUES ('A', 'x')").lastrowid
+        b = conn.execute("INSERT INTO tracks (title, artist) VALUES ('B', 'y')").lastrowid
+        L.save_lookup(conn, a, "getsongbpm", L.LookupRecord("matched", 0.9))
+    assert [r["id"] for r in L.tracks_needing_lookup(conn, "getsongbpm", [a, b])] == [b]
+    assert [r["id"] for r in L.tracks_needing_lookup(conn, "getsongbpm", [a], force=True)] == [a]
+    assert L.tracks_needing_lookup(conn, "getsongbpm", []) == []
+
+
+def test_needing_analysis_forced_for_selected(tmp_path):
+    from bpmmonster.store import db, tracks as T
+    conn = db.connect(tmp_path / "x.sqlite")
+    with conn:
+        a = conn.execute("INSERT INTO tracks (title, artist, path, file_hash, analyzed_hash) "
+                         "VALUES ('A','x','C:/a.mp3','h','h')").lastrowid
+        cloud = conn.execute("INSERT INTO tracks (title, artist) VALUES ('B','y')").lastrowid
+    assert T.tracks_needing_analysis(conn) == []
+    assert [r["id"] for r in T.tracks_needing_analysis(conn, [a, cloud], force=True)] == [a]

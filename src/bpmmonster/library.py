@@ -48,6 +48,7 @@ class TrackRow:
     manual: frozenset[str]
     bpm_mark: str | None = None   # "½" or "×2" when the BPM was halved/doubled
     tags: tuple[str, ...] = ()
+    album: str | None = None
     allow_hard_cut: bool = False
 
     @property
@@ -86,6 +87,7 @@ def _row(conn: sqlite3.Connection, r: sqlite3.Row) -> TrackRow:
         manual=frozenset(c.field for c in cands if c.source == Source.MANUAL),
         bpm_mark=_bpm_mark(res.get("bpm"), cands),
         tags=tuple(T.get_tags(conn, r["id"])), allow_hard_cut=bool(r["allow_hard_cut"]),
+        album=r["album"] if "album" in r.keys() else None,
     )
 
 
@@ -149,16 +151,28 @@ class NextTrack:
 
 
 def facts(row: TrackRow, stretch_mode: str = "inherit"):
-    from bpmmonster.harmony.scoring import TrackFacts
+    from bpmmonster.harmony.scoring import ENERGY_ENABLED, TrackFacts
     return TrackFacts(
         bpm=float(row.bpm) if row.bpm else None, key=row.key,
-        energy=float(row.energy) if row.energy else None,
+        energy=float(row.energy) if row.energy and ENERGY_ENABLED else None,
         tags=frozenset(row.tags), genre=row.genre, time_signature=row.time_signature,
         allow_hard_cut=row.allow_hard_cut, stretch_mode=stretch_mode)
 
 
-def best_next(conn: sqlite3.Connection, track_id: int, limit: int = 4, weights=None,
-              pitch: bool | None = None) -> list[NextTrack]:
+def style_words(row: TrackRow) -> set[str]:
+    """Genre + tags, lower-cased: what 'same style' compares."""
+    words = {t.strip().lower() for t in row.tags if t.strip()}
+    if row.genre:  # "idm; electronica; electronic" counts as three genres
+        import re
+        words |= {g.strip().lower() for g in re.split(r"[;,/|]", row.genre) if g.strip()}
+    return words
+
+
+def best_next(conn: sqlite3.Connection, track_id: int, limit: int = 15, weights=None,
+              pitch: bool | None = None, pool: set[int] | None = None,
+              same_style: bool = False) -> list[NextTrack]:
+    """Tracks that mix well after `track_id`. `pool` limits where they come from (None = whole
+    library); `same_style` keeps only tracks sharing the genre or a tag."""
     from bpmmonster import settings
     from bpmmonster.harmony.scoring import score_pair
     weights = weights or settings.weights()
@@ -169,13 +183,22 @@ def best_next(conn: sqlite3.Connection, track_id: int, limit: int = 4, weights=N
         return []
     a = facts(me)
     my_bpm = float(me.bpm)
-    out = []
+    mine = style_words(me)
+    if same_style and not mine:
+        return []
+    out, seen = [], {_song_key(me)}
     for r in T.list_tracks(conn):
-        if r["id"] == track_id:
+        if r["id"] == track_id or (pool is not None and r["id"] not in pool):
             continue
         row = _row(conn, r)
         if row.bpm is None:
             continue
+        if same_style and not (mine & style_words(row)):
+            continue
+        key = _song_key(row)
+        if key[1] and key in seen:  # the same song twice (file + Spotify copy) shows once
+            continue
+        seen.add(key)
         b_bpm = float(row.bpm)
         if min(abs(b_bpm * m - my_bpm) / my_bpm for m in (0.5, 1.0, 2.0)) > 0.10:
             continue

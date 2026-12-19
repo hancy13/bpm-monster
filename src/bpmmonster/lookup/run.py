@@ -39,8 +39,9 @@ def _apply(conn: sqlite3.Connection, track_id: int, bpm: float | None, key_text:
 
 
 def lookup_pending(conn: sqlite3.Connection, client: SearchClient, limit: int | None = None,
-                   on_result: Callable[[sqlite3.Row, L.LookupRecord], None] | None = None) -> LookupReport:
-    rows = L.tracks_needing_lookup(conn, SOURCE)
+                   on_result: Callable[[sqlite3.Row, L.LookupRecord], None] | None = None,
+                   only_ids=None, force: bool = False) -> LookupReport:
+    rows = L.tracks_needing_lookup(conn, SOURCE, only_ids, force)
     if limit is not None:
         rows = rows[:limit]
     rep = LookupReport()

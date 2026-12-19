@@ -35,7 +35,7 @@ def scan_job(folder: str | Path, workers: int | None = None) -> Job:
     return run
 
 
-def lookup_job(client: SearchClient) -> Job:
+def lookup_job(client: SearchClient, only_ids=None, force: bool = False) -> Job:
     def run(conn: sqlite3.Connection, progress: Progress) -> str:
         count = 0
 
@@ -44,13 +44,13 @@ def lookup_job(client: SearchClient) -> Job:
             count += 1
             progress(f"Online lookup {count}: {row['artist']} - {row['title']} ({rec.status})")
 
-        rep = lookup_pending(conn, client, on_result=on_result)
+        rep = lookup_pending(conn, client, on_result=on_result, only_ids=only_ids, force=force)
         return (f"{rep.matched} matched, {rep.suggested} suggestions, {rep.no_match} not found, "
                 f"{rep.errors} errors. {ATTRIBUTION}")
     return run
 
 
-def analyze_job(workers: int | None = None) -> Job:
+def analyze_job(workers: int | None = None, only_ids=None, force: bool = False) -> Job:
     def run(conn: sqlite3.Connection, progress: Progress) -> str:
         done = 0
 
@@ -60,7 +60,8 @@ def analyze_job(workers: int | None = None) -> Job:
             progress(f"Analysed {done}: {Path(r.path).name}")
 
         from bpmmonster import settings
-        results = analyze_pending(conn, workers=workers or settings.analysis_workers(), on_result=on_result)
+        results = analyze_pending(conn, workers=workers or settings.analysis_workers(), on_result=on_result,
+                                   only_ids=only_ids, force=force)
         failed = sum(1 for r in results if r.error)
         return f"{len(results)} analysed, {failed} failed" if results else "Everything is already analysed"
     return run
@@ -145,7 +146,11 @@ def spotify_job(playlist_ids: list[str], playlists: dict | None = None, skip_unc
                 continue
             src = next((s for s in LS.all_sources(conn)
                         if s.kind == "spotify" and s.location == f"playlist:{pid}"), None)
-            if skip_unchanged and src and LS.source_meta(conn, src.id).get("snapshot") == p.snapshot_id:
+            needs_albums = bool(src) and conn.execute(
+                "SELECT 1 FROM source_tracks st JOIN tracks t ON t.id = st.track_id "
+                "WHERE st.source_id = ? AND t.album IS NULL LIMIT 1", (src.id,)).fetchone() is not None
+            if (skip_unchanged and src and not needs_albums
+                    and LS.source_meta(conn, src.id).get("snapshot") == p.snapshot_id):
                 skipped += 1
                 continue
             progress(f"Importing {p.name}…")

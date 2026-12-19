@@ -46,6 +46,7 @@ class SpotifyTrack:
     title: str
     artist: str
     duration: float | None
+    album: str | None = None
 
 
 def pkce_pair() -> tuple[str, str]:
@@ -178,5 +179,6 @@ class SpotifyClient:
                 continue
             artists = ", ".join(a["name"] for a in t.get("artists", []) if a.get("name"))
             ms = t.get("duration_ms")
-            out.append(SpotifyTrack(t["id"], t.get("name", ""), artists, ms / 1000.0 if ms else None))
+            album = (t.get("album") or {}).get("name") or None
+            out.append(SpotifyTrack(t["id"], t.get("name", ""), artists, ms / 1000.0 if ms else None, album))
         return out

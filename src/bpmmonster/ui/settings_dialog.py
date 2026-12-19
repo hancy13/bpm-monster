@@ -37,7 +37,9 @@ class SettingsDialog(QDialog):
         self.workers.setCurrentIndex(max(0, self.workers.findData(settings.analysis_workers())))
         form.addRow("Songs analysed at once", self.workers)
         form.addRow(QLabel("Pair score weights (relative)"))
-        for name, label in (("key", "Key"), ("bpm", "BPM"), ("energy", "Energy"), ("tags", "Tags / genre")):
+        from bpmmonster.harmony.scoring import ENERGY_ENABLED
+        rows = (("key", "Key"), ("bpm", "BPM")) + ((("energy", "Energy"),) if ENERGY_ENABLED else ()) + (("tags", "Tags / genre"),)
+        for name, label in rows:
             sp = QSpinBox()
             sp.setRange(0, 100)
             sp.setValue(int(getattr(w, name)))

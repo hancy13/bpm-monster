@@ -11,11 +11,15 @@ BPM_FULL, BPM_ZERO = 0.03, 0.10
 NEUTRAL = 50.0
 
 
+# Energy is still measured but no longer shown or scored: the audio estimate wasn't reliable enough.
+ENERGY_ENABLED = False
+
+
 @dataclass(frozen=True)
 class Weights:
     key: float = 40
     bpm: float = 30
-    energy: float = 15
+    energy: float = 15 if ENERGY_ENABLED else 0
     tags: float = 15
 
 
@@ -50,7 +54,8 @@ class PairScore:
                + (f", heard as {self.heard_key}" if self.heard_key else "")
                + (", detuned" if self.detuned else "") + ")")
         bpm = f"BPM {self.bpm:.0f}" + (f" ({self.bpm_diff:.1%} apart)" if self.bpm_diff is not None else "")
-        text = f"{key} · {bpm} · Energy {self.energy:.0f} · Tags {self.tags:.0f}"
+        energy = f" · Energy {self.energy:.0f}" if ENERGY_ENABLED else ""
+        text = f"{key} · {bpm}{energy} · Tags {self.tags:.0f}"
         return ("Blocked: time signatures differ. " + text) if self.blocked else text
 
 

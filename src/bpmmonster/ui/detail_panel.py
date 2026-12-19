@@ -51,7 +51,8 @@ class DetailPanel(QFrame):
         self.field_group.setExclusive(True)
         tabs = QHBoxLayout()
         tabs.setSpacing(6)
-        for f in ("bpm", "key", "energy"):
+        from bpmmonster.harmony.scoring import ENERGY_ENABLED
+        for f in ("bpm", "key") + (("energy",) if ENERGY_ENABLED else ()):
             b = QPushButton(FIELD_TITLES[f])
             b.setObjectName("chip")
             b.setCheckable(True)
@@ -98,6 +99,10 @@ class DetailPanel(QFrame):
         layout.setSpacing(8)
         layout.addWidget(self.title_label)
         layout.addWidget(self.sub_label)
+        self.heard_label = _muted()
+        self.heard_label.setToolTip("After the track is sped up or slowed down to the mix tempo")
+        self.heard_label.hide()
+        layout.addWidget(self.heard_label)
         layout.addLayout(tabs)
         layout.addLayout(extra)
         layout.addWidget(self.cand_title)
@@ -113,6 +118,11 @@ class DetailPanel(QFrame):
         for b in self.field_group.buttons():
             b.setChecked(b.text() == FIELD_TITLES[field])
         self._render()
+
+    def set_heard_key(self, text: str | None) -> None:
+        """Shown only inside a mix: the key you actually hear at the mix tempo."""
+        self.heard_label.setText(f"Heard key in this mix: {text}" if text else "")
+        self.heard_label.setVisible(bool(text))
 
     def show_track(self, track_id: int | None) -> None:
         self.track_id = track_id
@@ -130,7 +140,7 @@ class DetailPanel(QFrame):
             b.setVisible(d is not None)
         if d is None:
             self.title_label.setText("Select a track")
-            self.sub_label.setText("Pick a track to see where its BPM, key and energy came from.")
+            self.sub_label.setText("Pick a track to see where its BPM and key came from.")
             return
         r = d.row
         self.title_label.setText(r.title or "(untitled)")
@@ -263,32 +273,94 @@ class NextTracksCard(QFrame):
         super().__init__()
         self.setObjectName("card")
         self.conn = conn
+        self.current_view_ids = lambda: None  # set by the window: ids in the list being viewed
+        self.track_id: int | None = None
         title = QLabel("Best next tracks")
         title.setObjectName("title")
+        self.source = QComboBox()
+        self.source.setToolTip("Where suggestions come from")
+        self.source.currentIndexChanged.connect(lambda _i: self.show_track(self.track_id))
+        self.same_style = QCheckBox("Same genre / tags")
+        self.same_style.setToolTip("Only tracks that share this track's genre or one of its tags")
+        self.same_style.toggled.connect(lambda _on: self.show_track(self.track_id))
+        head = QHBoxLayout()
+        head.addWidget(title)
+        head.addStretch(1)
+        head.addWidget(_muted("From"))
+        head.addWidget(self.source)
+        head.addWidget(self.same_style)
+        self.reload_sources()
         self.grid = QGridLayout()
         self.grid.setHorizontalSpacing(18)
         self.grid.setVerticalSpacing(3)
-        self.note = _muted("Hover a score for its breakdown: key, BPM, energy, tags")
+        self.note = _muted("Hover a score for its breakdown: key, BPM, tags")
         self.note.setWordWrap(True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 12, 14, 14)
         layout.setSpacing(8)
-        layout.addWidget(title)
-        layout.addLayout(self.grid)
+        layout.addLayout(head)
+        from PySide6.QtWidgets import QScrollArea, QWidget
+        inner = QWidget()
+        inner_l = QVBoxLayout(inner)
+        inner_l.setContentsMargins(0, 0, 6, 0)
+        inner_l.addLayout(self.grid)
+        inner_l.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(inner)
+        scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        layout.addWidget(scroll, 1)
         layout.addWidget(self.note)
-        layout.addStretch(1)
         self.show_track(None)
 
+    def reload_sources(self) -> None:
+        """Whole library, the list being viewed, and every playlist/mix/folder/import."""
+        from bpmmonster.store import lists as LS
+        keep = self.source.currentData()
+        self.source.blockSignals(True)
+        self.source.clear()
+        self.source.addItem("Whole library", "all")
+        self.source.addItem("List I'm viewing", "view")
+        for l in LS.all_lists(self.conn):
+            if l.kind != "folder":
+                self.source.addItem(f"{l.kind.capitalize()}: {l.name}", f"list:{l.id}")
+        for s in LS.all_sources(self.conn):
+            label = "Folder" if s.kind == "folder" else s.kind.capitalize()
+            self.source.addItem(f"{label}: {s.name}", f"source:{s.id}")
+        i = self.source.findData(keep) if keep else 0
+        self.source.setCurrentIndex(max(i, 0))
+        self.source.blockSignals(False)
+
+    def _pool(self) -> set[int] | None:
+        choice = self.source.currentData() or "all"
+        if choice == "all":
+            return None
+        if choice == "view":
+            ids = self.current_view_ids()
+            return set(ids) if ids is not None else None
+        from bpmmonster.store import lists as LS
+        kind, _, ident = choice.partition(":")
+        ids = LS.list_track_ids(self.conn, int(ident)) if kind == "list" else LS.source_track_ids(self.conn, int(ident))
+        return set(ids)
+
     def show_track(self, track_id: int | None) -> None:
+        self.track_id = track_id
         _clear(self.grid)
         if track_id is None:
             self.note.setText("Select a track to see what mixes well after it.")
             return
-        nxt = lib.best_next(self.conn, track_id)
+        nxt = lib.best_next(self.conn, track_id, pool=self._pool(), same_style=self.same_style.isChecked())
         if not nxt:
-            self.note.setText("Nothing within 10% BPM of this track yet.")
+            if self.same_style.isChecked():
+                d = lib.track_detail(self.conn, track_id)
+                if d and not lib.style_words(d.row):
+                    self.note.setText("Give this track a genre or tags first (in the card on the left).")
+                    return
+            self.note.setText("Nothing within 10% BPM of this track here. Try another source.")
             return
-        self.note.setText("Hover a score for its breakdown: key, BPM, energy, tags")
+        self.note.setText("Hover a score for its breakdown: key, BPM, tags")
         for j, h in enumerate(("Track", "BPM", "Key", "Heard", "Score")):
             self.grid.addWidget(_muted(h), 0, j)
         for i, n in enumerate(nxt, start=1):

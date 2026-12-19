@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass, field
 
 from bpmmonster.harmony.scoring import TrackFacts, Weights, score_pair
-from bpmmonster.ordering.curve import targets
+from bpmmonster.ordering.curve import FREE_SHAPES, RISING, targets
 
 BLOCKED = 1e6
 K_OPENERS = 5
@@ -107,6 +107,9 @@ def build_order(pool: dict[int, TrackFacts], req: MixRequest, weights: Weights =
         notes.append(f"only {len(pool)} tracks with a BPM in the pool; the mix has {n} instead of {req.length}")
     if n == 0:
         return MixResult([], [], 0.0, 0.0, notes)
+    if req.shape in FREE_SHAPES:  # no curve: only the transitions count
+        from dataclasses import replace
+        req = replace(req, w_curve=0.0, w_back=req.w_back if req.shape == RISING else 0.0)
     tg = targets(req.start_bpm, req.end_bpm, n, req.shape)
     locks = {min(p, n - 1): t for p, t in req.locks.items() if t in pool}
     ctx = _Ctx(pool, req, weights, True if pitch is None else pitch)
@@ -165,4 +168,6 @@ def build_order(pool: dict[int, TrackFacts], req: MixRequest, weights: Weights =
         notes.append(f"{off} track{'s' if off != 1 else ''} placed more than 5% off the curve")
     if any(ctx.score[a, b] >= BLOCKED for a, b in zip(best, best[1:])):
         notes.append("some transitions join different time signatures")
+    if req.shape in FREE_SHAPES:  # show the BPM path the mix actually takes
+        tg = [pool[t].bpm for t in best]
     return MixResult(best, tg, best_cost, greedy_cost, notes)

@@ -26,6 +26,7 @@ class FileInfo:
     genre: str | None
     tag_bpm: float | None
     tag_key: str | None
+    album: str | None = None
 
 
 def fingerprint(path: str | Path) -> str:
@@ -58,7 +59,7 @@ def read_file_info(path: str | Path) -> FileInfo:
     if " - " in p.stem:
         artist, title = (s.strip() for s in p.stem.split(" - ", 1))
     duration: float | None = None
-    genre = tag_key = None
+    genre = tag_key = album = None
     tag_bpm: float | None = None
     try:
         mf = mutagen.File(str(p), easy=True)
@@ -71,6 +72,7 @@ def read_file_info(path: str | Path) -> FileInfo:
         title = _first(tags, "title") or title
         artist = _first(tags, "artist") or artist
         genre = _first(tags, "genre")
+        album = _first(tags, "album")
         tag_key = _first(tags, "initialkey", "key")
         bpm_text = _first(tags, "bpm")
         try:
@@ -84,7 +86,7 @@ def read_file_info(path: str | Path) -> FileInfo:
             duration = float(sf.info(str(p)).duration)
         except Exception:
             pass
-    return FileInfo(str(p.resolve()), fingerprint(p), title, artist, duration, genre, tag_bpm, tag_key)
+    return FileInfo(str(p.resolve()), fingerprint(p), title, artist, duration, genre, tag_bpm, tag_key, album)
 
 
 def scan_folder(root: str | Path) -> tuple[list[FileInfo], list[tuple[str, str]]]:

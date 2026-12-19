@@ -23,13 +23,11 @@ def test_display_and_roles(qtbot):
     assert m.data(m.index(1, col["BPM"])) == "–"
     assert m.data(m.index(1, col["Key"])) == "10A 🔒"
     assert m.data(m.index(1, col["Check"])) == "sources disagree"
-    assert m.data(m.index(1, col["Time"])) == "3/4"
     assert m.data(m.index(1, 0), ID_ROLE) == 2
     assert m.data(m.index(0, col["BPM"]), SORT_ROLE) == 123.0
-    assert m.data(m.index(1, col["Check"]), PILLS_ROLE) == [("sources disagree", "warn")]
+    assert m.data(m.index(1, col["Check"]), PILLS_ROLE) == [("3/4", "accent"), ("sources disagree", "warn")]
     assert m.data(m.index(0, col["Check"]), PILLS_ROLE) == []
-    assert m.data(m.index(1, col["Time"]), PILLS_ROLE) == [("3/4", "accent")]
-    assert m.data(m.index(0, col["Time"]), PILLS_ROLE) is None
+    assert "Time" not in COLUMNS and "Heard key" not in COLUMNS and "Album" in COLUMNS
     assert m.headerData(col["BPM"], Qt.Horizontal) == "BPM"
 
 
