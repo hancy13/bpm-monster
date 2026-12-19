@@ -71,3 +71,18 @@ def test_backup_keeps_last_five(tmp_path):
 
 def test_backup_without_db_does_nothing(tmp_path):
     assert backup_db(tmp_path / "nope.sqlite") is None
+
+
+def test_delete_candidate_and_set_field(tmp_path):
+    import pytest
+    conn = connect(tmp_path / "lib.sqlite")
+    tid, _ = T.upsert_file_track(conn, FakeInfo(str(tmp_path / "a.wav"), "h1"))
+    T.set_candidate(conn, tid, Candidate("bpm", "120.00", Source.MANUAL, 1.0))
+    T.delete_candidate(conn, tid, "bpm", Source.MANUAL)
+    assert T.get_candidates(conn, tid) == []
+    T.set_track_field(conn, tid, "time_signature", "3/4")
+    T.set_track_field(conn, tid, "genre", None)
+    row = T.get_track(conn, tid)
+    assert (row["time_signature"], row["genre"]) == ("3/4", None)
+    with pytest.raises(ValueError):
+        T.set_track_field(conn, tid, "path", "x")

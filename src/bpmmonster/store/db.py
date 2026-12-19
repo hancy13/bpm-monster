@@ -55,7 +55,28 @@ CREATE TABLE IF NOT EXISTS lookups (
   fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (track_id, source)
 );
-PRAGMA user_version = 2;
+CREATE TABLE IF NOT EXISTS lists (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('playlist', 'mix', 'folder')),
+  parent_id INTEGER REFERENCES lists(id) ON DELETE CASCADE,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS list_tracks (
+  list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+  track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  PRIMARY KEY (list_id, track_id)
+);
+CREATE TABLE IF NOT EXISTS sources (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('folder', 'spotify', 'apple')),
+  location TEXT NOT NULL,
+  name TEXT NOT NULL,
+  UNIQUE (kind, location)
+);
+PRAGMA user_version = 3;
 """
 
 

@@ -123,3 +123,16 @@ def mark_missing(conn: sqlite3.Connection, root: str) -> int:
             set_status(conn, r["id"], "missing", "file not found")
             count += 1
     return count
+
+
+EDITABLE_TRACK_FIELDS = {"time_signature", "genre", "allow_hard_cut", "stretch_mode", "title", "artist"}
+
+
+def delete_candidate(conn: sqlite3.Connection, track_id: int, field: str, source: str) -> None:
+    conn.execute("DELETE FROM candidates WHERE track_id = ? AND field = ? AND source = ?", (track_id, field, source))
+
+
+def set_track_field(conn: sqlite3.Connection, track_id: int, column: str, value) -> None:
+    if column not in EDITABLE_TRACK_FIELDS:
+        raise ValueError(f"{column!r} can't be edited")
+    conn.execute(f"UPDATE tracks SET {column} = ? WHERE id = ?", (value, track_id))
