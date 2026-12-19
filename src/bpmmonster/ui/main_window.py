@@ -2,9 +2,11 @@
 """Main window: toolbar, track table, detail panel, status bar."""
 from __future__ import annotations
 
+import json
+import time
 from pathlib import Path
 
-from PySide6.QtCore import QSortFilterProxyModel, Qt
+from PySide6.QtCore import QSortFilterProxyModel, Qt, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFileDialog, QHeaderView, QInputDialog,
                                QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressBar, QSplitter,
                                QTableView, QToolBar)
@@ -18,10 +20,57 @@ from bpmmonster.ui.sidebar import DropZone, ViewHeader
 from bpmmonster.ui.sidebar import Sidebar
 from bpmmonster.store import lists as LS
 from PySide6.QtWidgets import QHBoxLayout, QMenu, QPushButton, QStackedWidget, QToolButton, QVBoxLayout, QWidget
-from bpmmonster.ui.jobs import analyze_job, lookup_job, scan_job
+from bpmmonster.ui.jobs import analyze_job, lookup_job, mix_job, scan_job
+from bpmmonster.ui.curve_chart import MixCard
+from bpmmonster.ui.sidebar import TRACKS_MIME
+from bpmmonster.store import mixes as M
+from bpmmonster.ordering.curve import targets
 from bpmmonster.ui import theme
 from bpmmonster.ui.track_model import COLUMNS, ID_ROLE, PILL_TEXT_ROLE, PILLS_ROLE, SORT_ROLE, TrackTableModel
 from bpmmonster.ui.worker import JobRunner
+
+
+class TrackTable(QTableView):
+    """Track table that reorders a list when its own rows are dropped onto it."""
+    reorder = Signal(list, int)   # track ids, target source row
+
+    def __init__(self):
+        super().__init__()
+        self.reorder_enabled = False
+
+    def _accepts(self, e) -> bool:
+        return self.reorder_enabled and e.source() is self and e.mimeData().hasFormat(TRACKS_MIME)
+
+    def dragEnterEvent(self, e):
+        if self._accepts(e):
+            e.setDropAction(Qt.MoveAction)
+            e.accept()
+        else:
+            super().dragEnterEvent(e)
+
+    def dragMoveEvent(self, e):
+        if self._accepts(e):
+            e.setDropAction(Qt.MoveAction)
+            e.accept()
+        else:
+            super().dragMoveEvent(e)
+
+    def dropEvent(self, e):
+        if not self._accepts(e):
+            e.ignore()
+            return
+        ids = json.loads(bytes(e.mimeData().data(TRACKS_MIME)).decode())
+        idx = self.indexAt(e.position().toPoint())
+        model = self.model()
+        if idx.isValid():
+            row = model.mapToSource(idx).row()
+            if self.dropIndicatorPosition() == QAbstractItemView.BelowItem:
+                row += 1
+        else:
+            row = model.sourceModel().rowCount()
+        e.setDropAction(Qt.IgnoreAction)   # we move the rows ourselves; stop Qt removing anything
+        e.accept()
+        self.reorder.emit(ids, row)
 
 
 class MainWindow(QMainWindow):
@@ -30,6 +79,7 @@ class MainWindow(QMainWindow):
         self.db_path = Path(db_path)
         self.conn = connect(self.db_path)
         self.runner: JobRunner | None = None
+        self._mix_notes: dict[int, str] = {}
         self.setWindowTitle("BPM Monster")
 
         # toolbar row (inside the page, like the mockup)
@@ -38,7 +88,7 @@ class MainWindow(QMainWindow):
         self.act_apple = self._tool("♫  Apple Music XML", lambda: self._later("Apple Music / iTunes XML", 6))
         self.act_analyze = self._tool("∿  Analyze", self.analyze)
         self.act_lookup = self._tool("⌕  Online lookup", self.online_lookup)
-        self.act_build = self._tool("⇄  Build mix order", lambda: self._later("Mix ordering", 5))
+        self.act_build = self._tool("⇄  Build mix order", self.build_mix_order)
         more = QToolButton()
         more.setText("⋯")
         more.setObjectName("more")
@@ -76,13 +126,15 @@ class MainWindow(QMainWindow):
         self.proxy = QSortFilterProxyModel()
         self.proxy.setSourceModel(self.model)
         self.proxy.setSortRole(SORT_ROLE)
-        self.table = QTableView()
+        self.table = TrackTable()
+        self.table.reorder.connect(self._reorder)
         self.table.setModel(self.proxy)
         self.table.setSortingEnabled(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.setDragEnabled(True)
         self.table.setDragDropMode(QAbstractItemView.DragOnly)
+        self.table.setDropIndicatorShown(True)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
         self.table.verticalHeader().setVisible(False)
@@ -93,8 +145,7 @@ class MainWindow(QMainWindow):
         self.table.setShowGrid(False)
         self.table.setFocusPolicy(Qt.NoFocus)
         self.pill_delegate = theme.PillDelegate(PILLS_ROLE, PILL_TEXT_ROLE, self.table)
-        for name in ("BPM", "Time", "Check"):
-            self.table.setItemDelegateForColumn(COLUMNS.index(name), self.pill_delegate)
+        self._apply_delegates()
         self.table.selectionModel().selectionChanged.connect(self._selection_changed)
 
         self.detail = DetailPanel(self.conn)
@@ -104,7 +155,13 @@ class MainWindow(QMainWindow):
         cards = QHBoxLayout()
         cards.setSpacing(12)
         cards.addWidget(self.detail, 1)
-        cards.addWidget(self.next_card, 1)
+        self.mix_card = MixCard()
+        self.mix_card.regenerate.connect(self.regenerate_mix)
+        self.mix_card.export.connect(self.export_mix)
+        self.card_stack = QStackedWidget()
+        self.card_stack.addWidget(self.next_card)
+        self.card_stack.addWidget(self.mix_card)
+        cards.addWidget(self.card_stack, 1)
         cards_w = QWidget()
         cards_w.setLayout(cards)
         cards.setContentsMargins(0, 0, 0, 0)
@@ -164,15 +221,45 @@ class MainWindow(QMainWindow):
         self.statusBar().addWidget(self.status_label, 1)
         self.statusBar().addPermanentWidget(self.progress)
         self.refresh()
+        self._set_widths()
+
+    def _set_widths(self) -> None:
         widths = (34, 260, 190, 90, 60, 80, 64, 56, 120)
+        if self.model.columns()[0] == "#":
+            widths = (36,) + widths
         for i, w in enumerate(widths):
             self.table.setColumnWidth(i, w)
+
+    def _apply_delegates(self) -> None:
+        cols = self.model.columns()
+        for i in range(len(cols)):
+            self.table.setItemDelegateForColumn(i, None)
+        for name in ("BPM", "Time", "Check"):
+            self.table.setItemDelegateForColumn(cols.index(name), self.pill_delegate)
+
+    def _current_mix(self) -> int | None:
+        if self.view.kind != "list":
+            return None
+        kind = next((l.kind for l in LS.all_lists(self.conn) if l.id == self.view.id), None)
+        return self.view.id if kind == "mix" else None
 
     # --- data -------------------------------------------------------------
     def refresh(self, keep_id: int | None = None) -> None:
         keep_id = keep_id if keep_id is not None else self.detail.track_id
         rows = lib.track_rows(self.conn, self.search.text(), self.checks_only.isChecked(), self.view)
+        mix = self._current_mix()
+        was_mix = self.model.columns()[0] == "#"
         self.model.set_rows(rows)
+        self.model.set_mix_info(self._mix_info(mix) if mix is not None else None)
+        if was_mix != (mix is not None):
+            self._apply_delegates()
+            self._set_widths()
+        self.card_stack.setCurrentWidget(self.mix_card if mix is not None else self.next_card)
+        self.act_build.setEnabled(mix is not None)
+        self.act_build.setToolTip("Order this mix along a BPM curve" if mix is not None
+                                  else "Select or create a mix first")
+        if mix is not None:
+            self._update_mix_card(mix)
         checks = sum(r.needs_check for r in lib.track_rows(self.conn, "", False, self.view))
         self.checks_only.setText(f"⚠  {checks} need checking")
         self.checks_only.setVisible(checks > 0 or self.checks_only.isChecked())
@@ -182,6 +269,25 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(self.drop_zone if empty_list else self.table)
         if keep_id is not None and self.model.row_of_id(keep_id) is not None:
             self.select_track(keep_id)
+
+    def _mix_info(self, mix: int) -> dict:
+        order = LS.list_track_ids(self.conn, mix)
+        locked = set(M.locks(self.conn, mix).values())
+        trans = {t.to_id: t for t in lib.mix_transitions(self.conn, mix)}
+        return {tid: (i, tid in locked, trans.get(tid)) for i, tid in enumerate(order, start=1)}
+
+    def _update_mix_card(self, mix: int) -> None:
+        s = M.get_settings(self.conn, mix)
+        bpms = [float(r.bpm) for r in lib.track_rows(self.conn, "", False, lib.View("list", mix)) if r.bpm]
+        self.mix_card.chart.set_data(targets(s.start_bpm, s.end_bpm, len(bpms), s.shape) if len(bpms) > 1 else [],
+                                     bpms)
+        self.mix_card.notes.setText(self._mix_notes.get(mix, ""))
+
+    def _reorder(self, ids: list[int], row: int) -> None:
+        if self.view.kind != "list":
+            return
+        LS.move_tracks(self.conn, self.view.id, ids, row)
+        self.refresh(keep_id=ids[0] if ids else None)
 
     def _view_kind_label(self, view) -> str:
         if view.kind == "list":
@@ -214,6 +320,11 @@ class MainWindow(QMainWindow):
     def _view_changed(self, view) -> None:
         self.view = view
         self.table.sortByColumn(-1, Qt.AscendingOrder)  # show a playlist in its own order
+        is_list = view.kind == "list"
+        self.table.setSortingEnabled(not is_list)
+        self.table.reorder_enabled = is_list
+        self.table.setDragDropMode(QAbstractItemView.DragDrop if is_list else QAbstractItemView.DragOnly)
+        self.table.setDefaultDropAction(Qt.MoveAction if is_list else Qt.CopyAction)
         self.refresh()
 
     def _view_name(self, view) -> str:
@@ -240,9 +351,22 @@ class MainWindow(QMainWindow):
             add.addSeparator()
         add.addAction("New playlist…", lambda: self._add_to_new("playlist", ids))
         add.addAction("New mix…", lambda: self._add_to_new("mix", ids))
+        mix = self._current_mix()
+        if mix is not None:
+            locked = set(M.locks(self.conn, mix).values())
+            menu.addSeparator()
+            if any(t not in locked for t in ids):
+                menu.addAction("Lock position", lambda: self._set_locks(mix, ids, True))
+            if any(t in locked for t in ids):
+                menu.addAction("Unlock", lambda: self._set_locks(mix, ids, False))
         if self.view.kind == "list":
             menu.addAction("Remove from this list", lambda: self._remove_from_view(ids))
         menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def _set_locks(self, mix: int, ids: list[int], locked: bool) -> None:
+        for t in ids:
+            M.set_lock(self.conn, mix, t, locked)
+        self.refresh()
 
     def _add_to_new(self, kind: str, ids: list[int]) -> None:
         lid = self.sidebar.create(kind)
@@ -275,7 +399,7 @@ class MainWindow(QMainWindow):
         self.refresh(keep_id=track_id)
 
     # --- jobs -------------------------------------------------------------
-    def _run(self, job, label: str) -> None:
+    def _run(self, job, label: str, on_done=None) -> None:
         if self.runner and self.runner.is_running():
             QMessageBox.information(self, "BPM Monster", "Another job is still running.")
             return
@@ -285,8 +409,9 @@ class MainWindow(QMainWindow):
         self.status_label.setText(label)
         self.runner = JobRunner(self.db_path, job)
         self.runner.progress.connect(self.status_label.setText)
-        self.runner.finished.connect(lambda msg: self._job_done(msg, ok=True))
-        self.runner.failed.connect(lambda msg: self._job_done(msg, ok=False))
+        done = on_done or (lambda msg, ok: self._job_done(msg, ok))
+        self.runner.finished.connect(lambda msg: done(msg, True))
+        self.runner.failed.connect(lambda msg: done(msg, False))
         self.runner.start()
 
     def _job_done(self, msg: str, ok: bool) -> None:
@@ -316,6 +441,58 @@ class MainWindow(QMainWindow):
             if not key:
                 return
         self._run(lookup_job(GetSongBPM(key)), "Looking up tracks online…")
+
+    # --- mixes ------------------------------------------------------------
+    def build_mix_order(self) -> None:
+        mix = self._current_mix()
+        if mix is None:
+            QMessageBox.information(self, "BPM Monster", "Select or create a mix first.")
+            return
+        from bpmmonster.ui.mix_dialog import MixDialog
+        dlg = MixDialog(self.conn, mix, M.get_settings(self.conn, mix), len(LS.list_track_ids(self.conn, mix)), self)
+        if dlg.exec():
+            self.run_mix_build(mix, dlg.settings(), dlg.budget())
+
+    def run_mix_build(self, list_id: int, s, budget_s: float = 2.0, wait: bool = False, seed: int = 0) -> None:
+        job = mix_job(list_id, s, budget_s, seed)
+        done = lambda msg, ok: self._mix_done(list_id, msg, ok)
+        if wait:
+            try:
+                done(job(self.conn, lambda _m: None), True)
+            except Exception as e:  # noqa: BLE001 - shown to the user like a job failure
+                done(str(e), False)
+            return
+        self._run(job, "Building mix order…", on_done=done)
+
+    def _mix_done(self, list_id: int, msg: str, ok: bool) -> None:
+        if ok:
+            notes = msg.split(" · ")[1:]
+            self._mix_notes[list_id] = " · ".join(notes)
+        self._job_done(msg, ok)
+
+    def regenerate_mix(self) -> None:
+        mix = self._current_mix()
+        if mix is not None:
+            self.run_mix_build(mix, M.get_settings(self.conn, mix), seed=int(time.time()))
+
+    def export_mix(self, fmt: str) -> None:
+        from bpmmonster import export as X
+        mix = self._current_mix()
+        if mix is None:
+            return
+        name = self._view_name(self.view) or "mix"
+        default = str(Path.home() / "Documents" / f"{name}.{fmt}")
+        filters = {"txt": "Text (*.txt)", "csv": "CSV (*.csv)", "m3u": "M3U playlist (*.m3u)"}
+        path, _ = QFileDialog.getSaveFileName(self, "Export mix", default, filters[fmt])
+        if not path:
+            return
+        rows = lib.set_rows(self.conn, mix)
+        if fmt == "csv":
+            X.set_list_csv(path, rows)
+        else:
+            text = X.set_list_txt(name, rows) if fmt == "txt" else X.m3u(rows)
+            Path(path).write_text(text, encoding="utf-8")
+        self.statusBar().showMessage(f"Exported {len(rows)} tracks to {path}", 10000)
 
     # --- dialogs ----------------------------------------------------------
     def open_settings(self) -> None:

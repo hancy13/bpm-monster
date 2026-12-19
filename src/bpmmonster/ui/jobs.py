@@ -62,3 +62,12 @@ def analyze_job(workers: int | None = None) -> Job:
         failed = sum(1 for r in results if r.error)
         return f"{len(results)} analysed, {failed} failed" if results else "Everything is already analysed"
     return run
+
+
+def mix_job(list_id: int, s, budget_s: float = 2.0, seed: int = 0) -> Job:
+    def run(conn: sqlite3.Connection, progress: Progress) -> str:
+        from bpmmonster import library as lib
+        progress("Building mix order…")
+        b = lib.build_mix(conn, list_id, s, budget_s=budget_s, seed=seed)
+        return f"Mix built: {len(b.order)} tracks" + (" · " + " · ".join(b.notes) if b.notes else "")
+    return run

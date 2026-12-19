@@ -29,6 +29,25 @@ def _check_pills(r: TrackRow) -> list[tuple[str, str]]:
     return pills
 
 
+def _transition_pills(t, time_sig: str = "3/4") -> list[tuple[str, str]]:
+    """Score pill for the transition into a track, plus its warnings."""
+    s = t.score
+    if s.blocked:
+        main = (time_sig, "danger")
+    elif s.key_relation == "clash":
+        main = (str(s.total), "danger")
+    else:
+        main = (str(s.total), "ok" if s.total >= 85 else "accent" if s.total >= 70 else "warn")
+    short = {"different time signature: hard cut": None, "key clash": "clash",
+             "detuned after stretching": "detuned"}
+    pills = [main]
+    for w in t.warnings:
+        label = short.get(w, w.split(" (")[0] if w.startswith("big stretch") else w)
+        if label:
+            pills.append((label, "warn"))
+    return pills
+
+
 def _bpm_text(v: str | None) -> str | None:
     if not v:
         return None
@@ -46,6 +65,16 @@ class TrackTableModel(QAbstractTableModel):
     def __init__(self):
         super().__init__()
         self._rows: list[TrackRow] = []
+        self._mix: dict | None = None   # track_id -> (position, locked, Transition | None)
+
+    def columns(self) -> tuple[str, ...]:
+        return ("#",) + COLUMNS if self._mix is not None else COLUMNS
+
+    def set_mix_info(self, info: dict | None) -> None:
+        """Mix overlay: position column, lock badge, heard key and score of the transition in."""
+        self.beginResetModel()
+        self._mix = info
+        self.endResetModel()
 
     def set_rows(self, rows: list[TrackRow]) -> None:
         self.beginResetModel()
@@ -75,11 +104,11 @@ class TrackTableModel(QAbstractTableModel):
         return 0 if parent.isValid() else len(self._rows)
 
     def columnCount(self, parent=QModelIndex()) -> int:
-        return 0 if parent.isValid() else len(COLUMNS)
+        return 0 if parent.isValid() else len(self.columns())
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
-            return COLUMNS[section]
+            return self.columns()[section]
         if orientation == Qt.Horizontal and role == Qt.TextAlignmentRole:
             return int(Qt.AlignLeft | Qt.AlignVCenter)
         return None
@@ -88,12 +117,14 @@ class TrackTableModel(QAbstractTableModel):
         if not index.isValid():
             return None
         r = self._rows[index.row()]
-        name = COLUMNS[index.column()]
+        name = self.columns()[index.column()]
+        mix = self._mix.get(r.id) if self._mix is not None else None
+        trans = mix[2] if mix else None
         if role == ID_ROLE:
             return r.id
         if role == PILLS_ROLE:
             if name == "Check":
-                return _check_pills(r)
+                return _transition_pills(trans, r.time_signature) + _check_pills(r) if trans else _check_pills(r)
             if name == "BPM" and r.bpm_mark:
                 return [(r.bpm_mark, "warn")]
             if name == "Time" and r.time_signature != "4/4":
@@ -103,15 +134,23 @@ class TrackTableModel(QAbstractTableModel):
             return self.data(index, Qt.DisplayRole) if name == "BPM" else None
         if role == Qt.ToolTipRole and name == "Tags":
             return ", ".join(r.tags) or None
+        if role == Qt.ToolTipRole and name == "Check" and trans is not None:
+            return trans.score.breakdown()
         if role == Qt.ToolTipRole and name == "Check":
             return "\n".join(FLAG_LABELS.get(f, f) for f in r.flags) or None
         if role == SORT_ROLE:
             if name in ("BPM", "Energy"):
                 v = r.bpm if name == "BPM" else r.energy
                 return float(v) if v else -1.0
+            if name == "#":
+                return mix[0] if mix else 0
             return self.data(index, Qt.DisplayRole)
         if role != Qt.DisplayRole:
             return None
+        if name == "#":
+            return str(mix[0]) if mix else ""
+        if name == "" and mix and mix[1]:
+            return LOCK
         if name == "":
             return "🗎" if r.has_audio else "☁"
         if name == "Artist":
@@ -122,6 +161,8 @@ class TrackTableModel(QAbstractTableModel):
             return self._mark(_bpm_text(r.bpm), "bpm", r)
         if name == "Key":
             return self._mark(r.key, "key", r)
+        if name == "Heard key" and trans is not None:
+            return trans.heard_key or "–"
         if name == "Heard key":  # becomes the key after stretching once a mix sets the tempo
             return r.key or "–"
         if name == "Energy":

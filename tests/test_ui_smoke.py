@@ -99,3 +99,28 @@ def test_tags_hard_cut_and_settings_dialog(tmp_path, qtbot, monkeypatch):
     assert settings.weights() == Weights(key=55, bpm=30, energy=15, tags=15)
     assert settings.stretch_mode() == "keylock"
     win.close()
+
+
+def test_build_mix_from_ui(tmp_path, qtbot):
+    from bpmmonster.store import lists as LS
+    from bpmmonster.store import mixes as M
+    db, a = make_db(tmp_path)
+    win = MainWindow(db)
+    qtbot.addWidget(win)
+    mix = win.sidebar.create("mix", name="Friday")
+    win.sidebar.add_tracks_to(mix, [r.id for r in lib.track_rows(win.conn)])
+    win.sidebar.select(lib.View("list", mix))
+    s = M.MixSettings(start_bpm=90, end_bpm=125, length=2, pool="self")
+    win.run_mix_build(mix, s, budget_s=0.2, wait=True)   # synchronous for tests
+    assert len(LS.list_track_ids(win.conn, mix)) == 2
+    assert win.card_stack.currentWidget() is win.mix_card
+    assert win.model.columns()[0] == "#"
+    assert win.model.columnCount() == len(win.model.columns())
+    first = LS.list_track_ids(win.conn, mix)[0]
+    M.set_lock(win.conn, mix, first, True)
+    win.refresh()
+    assert M.locks(win.conn, mix) == {0: first}
+    assert win.model.data(win.model.index(0, win.model.columns().index(""))) == "🔒"
+    rows = lib.set_rows(win.conn, mix)
+    assert rows[0].position == 1 and len(rows) == 2
+    win.close()
