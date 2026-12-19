@@ -135,3 +135,43 @@ def test_tags_edit_and_search(conn, ids):
     row = lib.track_detail(conn, ids["Hung Up"]).row
     assert row.tags == ("disco", "peak time")
     assert [r.title for r in lib.track_rows(conn, search="peak")] == ["Hung Up"]
+
+
+def test_build_mix_and_transitions(tmp_path):
+    from bpmmonster.store import lists as LS
+    from bpmmonster.store import mixes as M
+    c = connect(tmp_path / "m.sqlite")
+    ids = []
+    for i, bpm in enumerate((126, 100, 118, 110, 135, 150)):
+        tid, _ = T.upsert_file_track(c, Info(str(tmp_path / f"{i}.wav"), f"m{i}", f"T{bpm}", "X"))
+        T.set_candidate(c, tid, Candidate("bpm", str(bpm), Source.MANUAL, 1.0))
+        T.set_candidate(c, tid, Candidate("key", "8A", Source.MANUAL, 1.0))
+        resolve_track(c, tid)
+        ids.append(tid)
+    pool = LS.create_list(c, "Pool", "playlist")
+    LS.add_tracks(c, pool, ids)
+    mix = LS.create_list(c, "Friday", "mix")
+    settings = M.MixSettings(start_bpm=100, end_bpm=135, length=5, pool=f"list:{pool}")
+    build = lib.build_mix(c, mix, settings, budget_s=0.2, seed=1)
+    titles = [lib.track_detail(c, t).row.title for t in LS.list_track_ids(c, mix)]
+    assert titles == ["T100", "T110", "T118", "T126", "T135"]
+    assert build.notes == [] or all("off the curve" not in n for n in build.notes)
+    tr = lib.mix_transitions(c, mix, pitch=True)
+    assert len(tr) == 4 and all(t.score.total > 0 for t in tr)
+    assert M.get_settings(c, mix).pool == f"list:{pool}"
+
+
+def test_build_mix_skips_duplicate_songs(tmp_path):
+    from bpmmonster.store import lists as LS
+    from bpmmonster.store import mixes as M
+    c = connect(tmp_path / "d.sqlite")
+    ids = []
+    for i, (title, bpm) in enumerate((("Rumba", 100), ("Rumba", 101), ("rumba ", 102), ("Other", 110))):
+        tid, _ = T.upsert_file_track(c, Info(str(tmp_path / f"{i}.wav"), f"d{i}", title, "X"))
+        T.set_candidate(c, tid, Candidate("bpm", str(bpm), Source.MANUAL, 1.0))
+        resolve_track(c, tid)
+        ids.append(tid)
+    mix = LS.create_list(c, "M", "mix")
+    lib.build_mix(c, mix, M.MixSettings(100, 110, 4, pool="all"), budget_s=0.1)
+    titles = [lib.track_detail(c, t).row.title.strip().lower() for t in LS.list_track_ids(c, mix)]
+    assert sorted(titles) == ["other", "rumba"]

@@ -282,3 +282,105 @@ def set_genre(conn: sqlite3.Connection, track_id: int, genre: str) -> None:
     with conn:
         T.set_track_field(conn, track_id, "genre", genre.strip() or None)
         resolve_track(conn, track_id)  # genre changes the half/double decision
+
+
+@dataclass(frozen=True)
+class MixBuild:
+    order: list[int]
+    targets: list[float]
+    notes: list[str]
+    skipped_no_bpm: int
+
+
+def pool_track_ids(conn: sqlite3.Connection, list_id: int, pool: str) -> list[int]:
+    from bpmmonster.store import lists as LS
+    if pool == "self":
+        return LS.list_track_ids(conn, list_id)
+    if pool == "all":
+        return [r["id"] for r in T.list_tracks(conn)]
+    kind, _, ident = pool.partition(":")
+    if kind == "list":
+        return LS.list_track_ids(conn, int(ident))
+    if kind == "source":
+        return LS.source_track_ids(conn, int(ident))
+    raise ValueError(f"unknown pool {pool!r}")
+
+
+def _facts_for(conn: sqlite3.Connection, ids: list[int]) -> dict:
+    out = {}
+    for tid in ids:
+        r = T.get_track(conn, tid)
+        if r is not None:
+            out[tid] = facts(_row(conn, r), r["stretch_mode"])
+    return out
+
+
+def _song_key(row: TrackRow) -> tuple[str, str]:
+    from bpmmonster.lookup.matching import normalize_artist, normalize_title
+    return normalize_artist(row.artist), normalize_title(row.title)
+
+
+def _one_per_song(conn: sqlite3.Connection, ids: list[int]) -> list[int]:
+    """Duplicate files of the same song count once. Earlier ids win (locks come first)."""
+    seen, out = set(), []
+    for tid in dict.fromkeys(ids):
+        r = T.get_track(conn, tid)
+        if r is None:
+            continue
+        key = _song_key(_row(conn, r))
+        if key[1] and key in seen:
+            continue
+        seen.add(key)
+        out.append(tid)
+    return out
+
+
+def build_mix(conn: sqlite3.Connection, list_id: int, s, budget_s: float = 2.0, seed: int = 0,
+              weights=None, pitch: bool | None = None) -> MixBuild:
+    """Order tracks from the pool along the curve and save the result as the mix's track list."""
+    from bpmmonster import settings as S
+    from bpmmonster.ordering.search import MixRequest, build_order
+    from bpmmonster.store import mixes as M
+    weights = weights or S.weights()
+    pitch = (S.stretch_mode() == "pitch") if pitch is None else pitch
+    M.save_settings(conn, list_id, s)
+    locks = M.locks(conn, list_id)
+    ids = _one_per_song(conn, list(locks.values()) + pool_track_ids(conn, list_id, s.pool))
+    pool = _facts_for(conn, ids)
+    skipped = sum(1 for f in pool.values() if not f.bpm)
+    req = MixRequest(s.start_bpm, s.end_bpm, s.length, s.shape, s.energy_rising, locks,
+                     budget_s=budget_s, seed=seed)
+    res = build_order(pool, req, weights, pitch)
+    M.set_order(conn, list_id, res.order)
+    for t in locks.values():  # set_order keeps locks only for tracks still in the mix
+        M.set_lock(conn, list_id, t, True)
+    notes = list(res.notes) + ([f"{skipped} pool tracks have no BPM and were skipped"] if skipped else [])
+    return MixBuild(res.order, res.targets, notes, skipped)
+
+
+def mix_transitions(conn: sqlite3.Connection, list_id: int, weights=None, pitch: bool | None = None):
+    from bpmmonster import settings as S
+    from bpmmonster.ordering.transitions import transitions
+    from bpmmonster.store import lists as LS
+    weights = weights or S.weights()
+    pitch = (S.stretch_mode() == "pitch") if pitch is None else pitch
+    order = [t for t in LS.list_track_ids(conn, list_id)]
+    facts_ = _facts_for(conn, order)
+    order = [t for t in order if facts_.get(t) and facts_[t].bpm]
+    return transitions(order, facts_, weights, pitch)
+
+
+def set_rows(conn: sqlite3.Connection, list_id: int):
+    from bpmmonster.export import SetRow
+    from bpmmonster.store import lists as LS
+    order = LS.list_track_ids(conn, list_id)
+    trans = {t.to_id: t for t in mix_transitions(conn, list_id)}
+    rows = []
+    for i, tid in enumerate(order, start=1):
+        r = T.get_track(conn, tid)
+        row = _row(conn, r)
+        t = trans.get(tid)
+        notes = "" if t is None else " · ".join((f"score {t.score.total}",) + t.warnings)
+        rows.append(SetRow(i, row.title, row.artist, _fmt(row.bpm) if row.bpm else None, row.key,
+                           t.heard_key if t else row.key, t.stretch_pct if t else None, notes, r["path"]))
+    return rows
