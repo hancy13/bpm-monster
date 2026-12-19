@@ -1,0 +1,17 @@
+implementation
+
+Fix half/double tempo automatically. Store the detected BPM along with half and double versions, and pick the one that fits the genre. You manually fixed 17 of these today.
+
+Flag disagreements. Save each value along with where it came from and how confident it is. When your analysis and an online database disagree, show a warning so you can check by ear. Let a manual override always win.
+
+Harmonic matching scored by distance on the Camelot wheel. Same key is perfect. One step around (±1) or switching between A and B is good. Moving +2 is an energy boost. Anything else gets marked as a clash.
+
+Factor in pitch from tempo changes. If you speed a track up about 6% without key lock, it goes up roughly one semitone, which is 7 steps on the Camelot wheel. Then 128→120 isn't only a tempo change but a key change too. Have the software calculate the key you'll actually hear after stretching.
+
+Compatibility score. One number per pair of tracks, built from BPM distance (after any half/double fix), key distance, energy difference and shared tags. Sort suggestions by that score.
+
+Order the mix automatically. Treat your tracks as a graph, with the compatibility scores as edge weights. Then search for a path through them, for example a slow climb from 90 to 145 like your 43-song mix. Even a simple greedy search plus a few swap passes works well.
+
+Time signature. Bruja and Riquiquí are in 3/4. Mark them so the software never suggests beatmatching them into a 4/4 track.
+
+Vocal and structure detection. Use Demucs to split vocals from the rest, and detect intro and outro lengths. Then it can warn you when two vocals would overlap in a transition and suggest where to start mixing in.
