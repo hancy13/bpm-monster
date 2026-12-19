@@ -154,10 +154,15 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("suggestions", help="weak online matches waiting for you")
     ac = sub.add_parser("accept", help="accept a suggested online match")
     ac.add_argument("track_id", type=int)
+    sub.add_parser("ui", help="open the desktop app")
     args = p.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):  # song titles contain characters the Windows console codepage lacks
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
+
+    if args.cmd == "ui":
+        from bpmmonster.ui.app import run
+        return run(args.db or default_db_path())
 
     db_path: Path = args.db or default_db_path()
     db_path.parent.mkdir(parents=True, exist_ok=True)

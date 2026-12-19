@@ -1,0 +1,49 @@
+# src/bpmmonster/ui/jobs.py
+"""Long-running work for the UI: plain functions (conn, progress) -> summary."""
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import Callable
+
+from bpmmonster.lookup.getsongbpm import ATTRIBUTION
+from bpmmonster.lookup.run import SearchClient, lookup_pending
+from bpmmonster.pipeline import analyze_pending, import_folder
+from bpmmonster.store.lists import add_source
+
+Progress = Callable[[str], None]
+Job = Callable[[sqlite3.Connection, Progress], str]
+
+
+def scan_job(folder: str | Path, workers: int | None = None) -> Job:
+    def run(conn: sqlite3.Connection, progress: Progress) -> str:
+        progress(f"Scanning {folder}…")
+        rep = import_folder(conn, folder)
+        add_source(conn, "folder", str(Path(folder).resolve()))
+        done = 0
+
+        def on_result(r):
+            nonlocal done
+            done += 1
+            name = Path(r.path).name
+            progress(f"Analysed {done}: {name}" + (f" (failed: {r.error})" if r.error else ""))
+
+        results = analyze_pending(conn, workers=workers, on_result=on_result)
+        return (f"{rep.added} added, {rep.updated} updated, {rep.relinked} relinked, "
+                f"{rep.missing} missing, {len(results)} analysed")
+    return run
+
+
+def lookup_job(client: SearchClient) -> Job:
+    def run(conn: sqlite3.Connection, progress: Progress) -> str:
+        count = 0
+
+        def on_result(row, rec):
+            nonlocal count
+            count += 1
+            progress(f"Online lookup {count}: {row['artist']} - {row['title']} ({rec.status})")
+
+        rep = lookup_pending(conn, client, on_result=on_result)
+        return (f"{rep.matched} matched, {rep.suggested} suggestions, {rep.no_match} not found, "
+                f"{rep.errors} errors. {ATTRIBUTION}")
+    return run

@@ -1,0 +1,74 @@
+from dataclasses import dataclass
+
+from bpmmonster import library as lib
+from bpmmonster.model.values import Candidate, Source
+from bpmmonster.pipeline import resolve_track
+from bpmmonster.store import tracks as T
+from bpmmonster.store.db import connect
+from bpmmonster.ui.main_window import MainWindow
+
+
+@dataclass
+class Info:
+    path: str
+    file_hash: str
+    title: str
+    artist: str
+    duration: float | None = None
+    genre: str | None = None
+
+
+def make_db(tmp_path):
+    db = tmp_path / "lib.sqlite"
+    conn = connect(db)
+    a, _ = T.upsert_file_track(conn, Info(str(tmp_path / "a.wav"), "h1", "Track One", "DJ A", genre="Reggaeton"))
+    b, _ = T.upsert_file_track(conn, Info(str(tmp_path / "b.wav"), "h2", "Track Two", "DJ B"))
+    T.set_candidate(conn, a, Candidate("bpm", "184.10", Source.ANALYSIS, 0.62))  # → halved to 92.05, flagged
+    T.set_candidate(conn, b, Candidate("bpm", "124.00", Source.ANALYSIS, 0.7))
+    resolve_track(conn, a)
+    resolve_track(conn, b)
+    conn.commit()
+    conn.close()
+    return db, a
+
+
+def test_window_lists_filters_and_fixes(tmp_path, qtbot):
+    db, a = make_db(tmp_path)
+    win = MainWindow(db)
+    qtbot.addWidget(win)
+    assert win.proxy.rowCount() == 2
+
+    win.search.setText("track one")
+    assert win.proxy.rowCount() == 1
+    win.search.setText("")
+
+    win.checks_only.setChecked(True)
+    assert win.proxy.rowCount() == 1  # only the halved track needs checking
+
+    win.select_track(a)
+    assert win.detail.track_id == a
+    assert win.detail.bpm_box.value_label.text().startswith("92.05")
+
+    win.detail.confirm("bpm")
+    assert lib.track_detail(win.conn, a).row.manual == frozenset({"bpm"})
+    assert win.proxy.rowCount() == 0  # confirmed → no longer needs checking
+    win.close()
+
+
+def test_sidebar_playlists(tmp_path, qtbot):
+    from bpmmonster.store import lists as LS
+    db, a = make_db(tmp_path)
+    win = MainWindow(db)
+    qtbot.addWidget(win)
+    lid = win.sidebar.create("playlist", name="Warmup")
+    assert win.view_title.text() == "Warmup"
+    assert win.proxy.rowCount() == 0
+    win.sidebar.add_tracks_to(lid, [a])
+    assert win.proxy.rowCount() == 1
+    win.sidebar.select(lib.CHECKS)
+    assert win.view_title.text() == "Needs checking"
+    win._remove_from_view  # exists
+    win.sidebar.select(lib.View("list", lid))
+    win._remove_from_view([a])
+    assert LS.list_track_ids(win.conn, lid) == []
+    win.close()

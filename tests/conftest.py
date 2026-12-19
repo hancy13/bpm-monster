@@ -1,3 +1,7 @@
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # UI tests run without a display
+
 import numpy as np
 import pytest
 import soundfile as sf
