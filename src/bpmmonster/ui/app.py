@@ -12,9 +12,26 @@ from bpmmonster.ui import theme
 from bpmmonster.ui.main_window import MainWindow
 
 
+ICON = Path(__file__).with_name("assets") / "icon.png"
+
+
+def _windows_taskbar_identity() -> None:
+    """Without this, Windows groups the app under python.exe and shows Python's icon."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("hancy13.bpmmonster")
+        except (OSError, AttributeError):
+            pass
+
+
 def run(db_path: Path) -> int:
+    _windows_taskbar_identity()
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("BPM Monster")
+    if ICON.exists():
+        from PySide6.QtGui import QIcon
+        app.setWindowIcon(QIcon(str(ICON)))
     theme.apply(app)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     backup_db(db_path)

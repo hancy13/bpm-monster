@@ -34,6 +34,11 @@ echo " Adding a BPM Monster launcher to your Desktop..."
 LAUNCHER="$HOME/Desktop/BPM Monster.command"
 printf '#!/bin/bash\ncd "%s" && exec .venv/bin/bpmmonster-ui\n' "$DIR" > "$LAUNCHER"
 chmod +x "$LAUNCHER" update.command 2>/dev/null
+# give the launcher the monster icon (AppKit through AppleScript, built into macOS)
+osascript -e 'use framework "AppKit"' \
+  -e "set img to current application's NSImage's alloc()'s initWithContentsOfFile:\"$DIR/src/bpmmonster/ui/assets/icon.png\"" \
+  -e "current application's NSWorkspace's sharedWorkspace()'s setIcon:img forFile:\"$LAUNCHER\" options:0" \
+  >/dev/null 2>&1 || true
 
 echo
 echo " Done! Double-click \"BPM Monster\" on your Desktop to start."

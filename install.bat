@@ -29,7 +29,7 @@ echo  Installing BPM Monster and its libraries. The first time this takes a few 
 
 echo  Adding a BPM Monster icon to your desktop...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-  "$d=[Environment]::GetFolderPath('Desktop'); $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'BPM Monster.lnk')); $s.TargetPath='%~dp0.venv\Scripts\bpmmonster-ui.exe'; $s.WorkingDirectory='%~dp0'; $s.Description='BPM Monster'; $s.Save()"
+  "$d=[Environment]::GetFolderPath('Desktop'); $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'BPM Monster.lnk')); $s.TargetPath='%~dp0.venv\Scripts\bpmmonster-ui.exe'; $s.WorkingDirectory='%~dp0'; $s.Description='BPM Monster'; $s.IconLocation='%~dp0src\bpmmonster\ui\assets\icon.ico,0'; $s.Save()"
 
 echo.
 echo  Done! Double-click "BPM Monster" on your desktop to start.
