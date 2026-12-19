@@ -33,6 +33,7 @@ TILE_COLORS = {
     "source": ("#EFEFED", "#5F5E5A", "#2C2C2A", "#B4B2A9"),
 }
 KIND_NAMES = {"playlist": "Playlist", "mix": "Mix", "folder": "Folder"}
+CREATABLE = ("playlist", "mix")  # folders were dropped; existing ones still show and work
 
 
 def tracks_mime(track_ids: list[int]) -> QMimeData:
@@ -264,7 +265,7 @@ class Sidebar(QWidget):
         self.create_btn.setText("+ Create")
         self.create_btn.setPopupMode(QToolButton.InstantPopup)
         menu = QMenu(self.create_btn)
-        for kind in ("playlist", "mix", "folder"):
+        for kind in CREATABLE:
             menu.addAction(f"New {KIND_NAMES[kind].lower()}",
                            lambda k=kind: self.create(k))
         self.create_btn.setMenu(menu)
@@ -471,7 +472,7 @@ class Sidebar(QWidget):
             lid = view.id
             pinned = any(l.pinned for l in LS.all_lists(self.conn) if l.id == lid)
             if kind == "folder":
-                for k in ("playlist", "mix", "folder"):
+                for k in CREATABLE:
                     menu.addAction(f"New {KIND_NAMES[k].lower()} here", lambda k=k: self.create(k, lid))
                 menu.addSeparator()
             menu.addAction("Rename…", lambda: self._rename(lid))
@@ -489,7 +490,7 @@ class Sidebar(QWidget):
                 menu.addAction("Re-import", lambda: self.resync_source.emit(sid))
             menu.addAction("Remove from sidebar", lambda: self._remove_source(sid))
         else:
-            for k in ("playlist", "mix", "folder"):
+            for k in CREATABLE:
                 menu.addAction(f"New {KIND_NAMES[k].lower()}", lambda k=k: self.create(k))
         if not menu.isEmpty():
             menu.exec(self.tree.viewport().mapToGlobal(pos))
