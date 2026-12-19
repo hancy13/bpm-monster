@@ -81,7 +81,16 @@ CREATE TABLE IF NOT EXISTS track_tags (
   tag TEXT NOT NULL,
   PRIMARY KEY (track_id, tag)
 );
-PRAGMA user_version = 4;
+CREATE TABLE IF NOT EXISTS mix_settings (
+  list_id INTEGER PRIMARY KEY REFERENCES lists(id) ON DELETE CASCADE,
+  data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mix_locks (
+  list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+  track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  PRIMARY KEY (list_id, track_id)
+);
+PRAGMA user_version = 5;
 """
 
 

@@ -166,3 +166,15 @@ def backfill_sources(conn: sqlite3.Connection) -> None:
     if os.path.isfile(common):
         common = os.path.dirname(common)
     add_source(conn, "folder", common)
+
+
+def move_tracks(conn: sqlite3.Connection, list_id: int, track_ids: list[int], to_index: int) -> None:
+    """Move tracks (keeping their relative order) so the first lands at to_index."""
+    current = list_track_ids(conn, list_id)
+    moving = [t for t in current if t in set(track_ids)]
+    rest = [t for t in current if t not in set(track_ids)]
+    before = sum(1 for t in current[:to_index] if t not in set(track_ids))
+    new = rest[:before] + moving + rest[before:]
+    with conn:
+        conn.executemany("UPDATE list_tracks SET position = ? WHERE list_id = ? AND track_id = ?",
+                         [(i, list_id, t) for i, t in enumerate(new)])
