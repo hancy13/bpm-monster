@@ -239,23 +239,68 @@ def view_track_ids(conn: sqlite3.Connection, view: View) -> list[int] | None:
     return None
 
 
+def _fold(text: str) -> list[str]:
+    """'Rosalía – Malamente!' -> ['rosalia', 'malamente']: lower-case, no accents or punctuation."""
+    import re
+    import unicodedata
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    return re.findall(r"[a-z0-9]+", plain) or ([text.lower()] if text.strip() else [])
+
+
+def search_score(query: str, row: TrackRow, typos: bool = True) -> float:
+    """How well a track matches what was typed; 0 = not a match.
+
+    Every typed word must match a word of the title, artist, album, genre or tags: as the start
+    of a word ("mad" -> Madonna), inside it (3+ letters), or with a small typo (4+ letters).
+    Words can be in any order. Title matches rank above artist, artist above the rest."""
+    from difflib import SequenceMatcher
+    words = _fold(query)
+    if not words:
+        return 1.0
+    fields = [(_fold(row.title), 3.0), (_fold(row.artist), 2.0),
+              (_fold(f"{row.album or ''} {row.genre or ''} {' '.join(row.tags)}"), 1.0)]
+    total = 0.0
+    for w in words:
+        best = 0.0
+        for toks, weight in fields:
+            for t in toks:
+                if t == w:
+                    m = 1.0
+                elif t.startswith(w):
+                    m = 0.9
+                elif len(w) >= 3 and w in t:
+                    m = 0.6
+                elif typos and len(w) >= 4 and abs(len(t) - len(w)) <= 2 and SequenceMatcher(None, w, t).ratio() >= 0.8:
+                    m = 0.5  # typo: "madona", "burail"
+                else:
+                    continue
+                best = max(best, m * weight)
+        if best == 0.0:
+            return 0.0
+        total += best
+    if fields[0][0][:1] and fields[0][0][0].startswith(words[0]):
+        total += 1.0  # the title starts with what you typed
+    return total
+
+
 def track_rows(conn: sqlite3.Connection, search: str = "", checks_only: bool = False,
                view: View = ALL) -> list[TrackRow]:
-    needle = search.strip().lower()
+    needle = search.strip()
     checks_only = checks_only or view.kind == "checks"
     ids = view_track_ids(conn, view)
     if ids is None:
         source = T.list_tracks(conn)
     else:
         source = [r for r in (T.get_track(conn, i) for i in ids) if r is not None]
-    rows = []
-    for r in source:
-        row = _row(conn, r)
-        if needle and needle not in f"{row.artist} {row.title} {row.genre or ''} {' '.join(row.tags)}".lower():
-            continue
-        if checks_only and not row.needs_check:
-            continue
-        rows.append(row)
+    candidates = [row for row in (_row(conn, r) for r in source) if not checks_only or row.needs_check]
+    if not needle:
+        return candidates
+    # exact words/starts first; typo-tolerant only if that finds nothing (it's much slower)
+    scores = {row.id: search_score(needle, row, typos=False) for row in candidates}
+    if not any(v > 0 for v in scores.values()):
+        scores = {row.id: search_score(needle, row) for row in candidates}
+    rows = [row for row in candidates if scores[row.id] > 0]
+    rows.sort(key=lambda r: -scores[r.id])  # best matches first; stable for equal scores
     return rows
 
 
