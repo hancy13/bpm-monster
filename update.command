@@ -33,6 +33,14 @@ if [ ! -x ".venv/bin/python" ]; then
 fi
 echo " Installing updates..."
 .venv/bin/python -m pip install -e . --prefer-binary --quiet --disable-pip-version-check || fail
+# refresh the Desktop launcher and its icon
+LAUNCHER="$HOME/Desktop/BPM Monster.command"
+printf '#!/bin/bash\ncd "%s" && exec .venv/bin/bpmmonster-ui\n' "$DIR" > "$LAUNCHER"
+chmod +x "$LAUNCHER"
+osascript -e 'use framework "AppKit"' \
+  -e "set img to current application's NSImage's alloc()'s initWithContentsOfFile:\"$DIR/src/bpmmonster/ui/assets/icon.png\"" \
+  -e "current application's NSWorkspace's sharedWorkspace()'s setIcon:img forFile:\"$LAUNCHER\" options:0" \
+  >/dev/null 2>&1 || true
 echo
 echo " Updated! Start BPM Monster from your Desktop launcher."
 read -r -p " Press Enter to close..."

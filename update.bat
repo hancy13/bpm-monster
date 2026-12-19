@@ -42,6 +42,9 @@ if not exist ".venv\Scripts\python.exe" (
 )
 echo  Installing updates...
 ".venv\Scripts\python.exe" -m pip install -e . --prefer-binary --quiet --disable-pip-version-check || goto :failed
+rem refresh the desktop icon (picks up a new icon or location)
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$d=[Environment]::GetFolderPath('Desktop'); $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'BPM Monster.lnk')); $s.TargetPath='%~dp0.venv\Scripts\bpmmonster-ui.exe'; $s.WorkingDirectory='%~dp0'; $s.Description='BPM Monster'; $s.IconLocation='%~dp0src\bpmmonster\ui\assets\icon.ico,0'; $s.Save()"
 echo.
 echo  Updated! Start BPM Monster from your desktop icon.
 echo.
