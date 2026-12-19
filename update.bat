@@ -41,7 +41,7 @@ if not exist ".venv\Scripts\python.exe" (
   exit /b
 )
 echo  Installing updates...
-".venv\Scripts\python.exe" -m pip install -e . --quiet --disable-pip-version-check || goto :failed
+".venv\Scripts\python.exe" -m pip install -e . --prefer-binary --quiet --disable-pip-version-check || goto :failed
 echo.
 echo  Updated! Start BPM Monster from your desktop icon.
 echo.

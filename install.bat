@@ -25,7 +25,7 @@ if not exist ".venv\Scripts\python.exe" (
 
 echo  Installing BPM Monster and its libraries. The first time this takes a few minutes...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip --quiet --disable-pip-version-check
-".venv\Scripts\python.exe" -m pip install -e . --quiet --disable-pip-version-check || goto :failed
+".venv\Scripts\python.exe" -m pip install -e . --prefer-binary --quiet --disable-pip-version-check || goto :failed
 
 echo  Adding a BPM Monster icon to your desktop...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^

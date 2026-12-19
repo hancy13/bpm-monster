@@ -28,7 +28,7 @@ if [ ! -x ".venv/bin/python" ]; then
 fi
 echo " Installing BPM Monster and its libraries. The first time this takes a few minutes..."
 .venv/bin/python -m pip install --upgrade pip --quiet --disable-pip-version-check
-.venv/bin/python -m pip install -e . --quiet --disable-pip-version-check || fail
+.venv/bin/python -m pip install -e . --prefer-binary --quiet --disable-pip-version-check || fail
 
 echo " Adding a BPM Monster launcher to your Desktop..."
 LAUNCHER="$HOME/Desktop/BPM Monster.command"

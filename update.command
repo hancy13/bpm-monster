@@ -32,7 +32,7 @@ if [ ! -x ".venv/bin/python" ]; then
   exec ./install.command
 fi
 echo " Installing updates..."
-.venv/bin/python -m pip install -e . --quiet --disable-pip-version-check || fail
+.venv/bin/python -m pip install -e . --prefer-binary --quiet --disable-pip-version-check || fail
 echo
 echo " Updated! Start BPM Monster from your Desktop launcher."
 read -r -p " Press Enter to close..."
