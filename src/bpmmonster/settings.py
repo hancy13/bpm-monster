@@ -68,3 +68,29 @@ def set_stretch_mode(mode: str) -> None:
     data = load()
     data["stretch_mode"] = mode
     save(data)
+
+
+def spotify_client_id() -> str | None:
+    return (load().get("spotify_client_id") or "").strip() or None
+
+
+def set_spotify_client_id(cid: str) -> None:
+    data = load()
+    data["spotify_client_id"] = cid.strip()
+    save(data)
+
+
+def spotify_tokens() -> dict | None:
+    return load().get("spotify_tokens") or None
+
+
+def set_spotify_tokens(tokens: dict) -> None:
+    data = load()
+    data["spotify_tokens"] = tokens
+    save(data)
+
+
+def clear_spotify_tokens() -> None:
+    data = load()
+    data.pop("spotify_tokens", None)
+    save(data)

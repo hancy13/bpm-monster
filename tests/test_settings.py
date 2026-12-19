@@ -38,3 +38,15 @@ def test_weights_and_stretch_mode(tmp_path, monkeypatch):
     import pytest
     with pytest.raises(ValueError):
         settings.set_stretch_mode("warp")
+
+
+def test_spotify_settings(tmp_path, monkeypatch):
+    from bpmmonster import settings
+    monkeypatch.setenv(settings.ENV_SETTINGS, str(tmp_path / "s.json"))
+    assert settings.spotify_client_id() is None and settings.spotify_tokens() is None
+    settings.set_spotify_client_id(" cid ")
+    settings.set_spotify_tokens({"access_token": "A", "refresh_token": "R", "expires_at": 1})
+    assert settings.spotify_client_id() == "cid"
+    assert settings.spotify_tokens()["refresh_token"] == "R"
+    settings.clear_spotify_tokens()
+    assert settings.spotify_tokens() is None

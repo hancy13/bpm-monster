@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
@@ -117,3 +117,79 @@ def set_manual(conn: sqlite3.Connection, track_id: int, field_name: str, value: 
     with conn:
         T.set_candidate(conn, track_id, Candidate(field_name, text, Source.MANUAL, 1.0))
         resolve_track(conn, track_id)
+
+
+@dataclass
+class StreamImportReport:
+    playlists: int = 0
+    files: int = 0
+    cloud: int = 0
+    added: int = 0
+    failed: list[tuple[str, str]] = field(default_factory=list)
+
+
+def import_apple(conn: sqlite3.Connection, xml_path, playlist_ids: list[str]) -> StreamImportReport:
+    from bpmmonster.importers.apple import parse_library
+    from bpmmonster.importers.folder import read_file_info
+    from bpmmonster.store import lists as LS
+    lib_ = parse_library(xml_path)
+    rep = StreamImportReport()
+    wanted = [p for p in lib_.playlists if p.persistent_id in set(playlist_ids)]
+    touched: set[int] = set()
+    for p in wanted:
+        ids = []
+        for apple_id in p.track_ids:
+            t = lib_.tracks[apple_id]
+            with conn:
+                if t.path:
+                    try:
+                        info = read_file_info(t.path)
+                    except Exception as exc:  # unreadable file: keep it as metadata only
+                        rep.failed.append((t.path, f"{type(exc).__name__}: {exc}"))
+                        tid, how = T.upsert_meta_track(conn, "apple", t.persistent_id, t.title, t.artist,
+                                                       t.duration, t.genre)
+                        rep.cloud += 1
+                    else:
+                        # the XML holds the user's curated names; the file may have no tags at all
+                        info = replace(info, title=t.title or info.title, artist=t.artist or info.artist,
+                                       genre=t.genre or info.genre)
+                        tid, how = T.upsert_file_track(conn, info)
+                        rep.files += 1
+                        if t.bpm:
+                            T.set_candidate(conn, tid, Candidate("bpm", f"{t.bpm:.2f}", Source.FILE_TAG,
+                                                                 FILE_TAG_CONF))
+                else:
+                    tid, how = T.upsert_meta_track(conn, "apple", t.persistent_id, t.title, t.artist,
+                                                   t.duration, t.genre)
+                    rep.cloud += 1
+            rep.added += how == "added"
+            ids.append(tid)
+            touched.add(tid)
+        sid = LS.add_source(conn, "apple", f"{Path(xml_path).resolve()}#{p.persistent_id}", p.name)
+        LS.set_source_tracks(conn, sid, ids)
+        rep.playlists += 1
+    with conn:
+        for tid in touched:
+            resolve_track(conn, tid)
+    return rep
+
+
+def import_spotify_playlist(conn: sqlite3.Connection, playlist, tracks) -> StreamImportReport:
+    from bpmmonster.store import lists as LS
+    rep = StreamImportReport(playlists=1)
+    ids = []
+    with conn:
+        for t in tracks:
+            tid, how = T.upsert_meta_track(conn, "spotify", t.id, t.title, t.artist, t.duration, None)
+            rep.added += how == "added"
+            rep.cloud += 1
+            ids.append(tid)
+    sid = LS.add_source(conn, "spotify", f"playlist:{playlist.id}", playlist.name)
+    with conn:
+        conn.execute("UPDATE sources SET name = ? WHERE id = ?", (playlist.name, sid))
+    LS.set_source_tracks(conn, sid, ids)
+    LS.set_source_meta(conn, sid, {"snapshot": playlist.snapshot_id, "playlist_id": playlist.id})
+    with conn:
+        for tid in ids:
+            resolve_track(conn, tid)
+    return rep
