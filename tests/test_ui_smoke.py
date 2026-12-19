@@ -47,7 +47,9 @@ def test_window_lists_filters_and_fixes(tmp_path, qtbot):
 
     win.select_track(a)
     assert win.detail.track_id == a
-    assert win.detail.bpm_box.value_label.text().startswith("92.05")
+    assert lib.track_detail(win.conn, a).fields["bpm"].resolved == "92.05"
+    assert "Halved" in win.detail.reason.text()
+    assert win.next_card is not None
 
     win.detail.confirm("bpm")
     assert lib.track_detail(win.conn, a).row.manual == frozenset({"bpm"})

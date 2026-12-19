@@ -4,9 +4,10 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from PySide6.QtCore import QMimeData, Qt, Signal
+from PySide6.QtCore import QMimeData, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu,
-                               QMessageBox, QPushButton, QToolButton, QTreeWidget, QTreeWidgetItem,
+                               QFrame, QMessageBox, QPushButton, QStyle, QStyledItemDelegate, QToolButton, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
 from bpmmonster import library as lib
@@ -15,7 +16,22 @@ from bpmmonster.store import lists as LS
 TRACKS_MIME = "application/x-bpmmonster-tracks"
 LIST_MIME = "application/x-bpmmonster-list"
 VIEW_ROLE = Qt.UserRole + 1
-ICONS = {"playlist": "♫", "mix": "◎", "folder": "▸", "source": "⌂", "all": "≡", "checks": "!"}
+TITLE_ROLE = Qt.UserRole + 2
+SUB_ROLE = Qt.UserRole + 3
+KIND_ROLE = Qt.UserRole + 4
+ICONS = {"playlist": "♫", "mix": "⇄", "folder": "🗀", "source": "🗁", "all": "▤", "checks": "⚠",
+         "spotify": "◉", "apple": "♪"}
+# tile colours per kind: (light bg, light fg, dark bg, dark fg)
+TILE_COLORS = {
+    "all": ("#E6F1FB", "#185FA5", "#0C2A47", "#85B7EB"),
+    "checks": ("#FAEEDA", "#854F0B", "#3A2506", "#FAC775"),
+    "folder": ("#EFEFED", "#5F5E5A", "#2C2C2A", "#B4B2A9"),
+    "mix": ("#EEEDFE", "#534AB7", "#26215C", "#AFA9EC"),
+    "playlist": ("#E1F5EE", "#0F6E56", "#04342C", "#5DCAA5"),
+    "spotify": ("#EAF3DE", "#3B6D11", "#173404", "#97C459"),
+    "apple": ("#FBEAF0", "#993556", "#4B1528", "#ED93B1"),
+    "source": ("#EFEFED", "#5F5E5A", "#2C2C2A", "#B4B2A9"),
+}
 KIND_NAMES = {"playlist": "Playlist", "mix": "Mix", "folder": "Folder"}
 
 
@@ -23,6 +39,148 @@ def tracks_mime(track_ids: list[int]) -> QMimeData:
     m = QMimeData()
     m.setData(TRACKS_MIME, json.dumps(track_ids).encode())
     return m
+
+
+def _tile_colors(kind: str) -> tuple[QColor, QColor]:
+    from bpmmonster.ui import theme
+    lb, lf, db, df = TILE_COLORS.get(kind, TILE_COLORS["folder"])
+    dark = theme.current() is theme.DARK
+    return QColor(db if dark else lb), QColor(df if dark else lf)
+
+
+def paint_tile(painter: QPainter, rect: QRectF, kind: str, radius: float = 8) -> None:
+    bg, fg = _tile_colors(kind)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(bg)
+    painter.drawRoundedRect(rect, radius, radius)
+    f = QFont(painter.font())
+    f.setPixelSize(int(rect.height() * 0.45))
+    painter.setFont(f)
+    painter.setPen(fg)
+    painter.drawText(rect, Qt.AlignCenter, ICONS.get(kind, "♫"))
+
+
+class _ItemDelegate(QStyledItemDelegate):
+    """Sidebar row: coloured icon tile, bold name, muted subtitle (like the mockup)."""
+    H = 52
+
+    def sizeHint(self, option, index):
+        return QSize(option.rect.width(), self.H)
+
+    def paint(self, painter, option, index):
+        from bpmmonster.ui import theme
+        p = theme.current()
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(option.rect).adjusted(2, 2, -2, -2)
+        if option.state & QStyle.State_Selected:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(255, 255, 255, 28) if p is theme.DARK else QColor(0, 0, 0, 18))
+            painter.drawRoundedRect(r, 8, 8)
+        elif option.state & QStyle.State_MouseOver:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(255, 255, 255, 14) if p is theme.DARK else QColor(0, 0, 0, 9))
+            painter.drawRoundedRect(r, 8, 8)
+        tile = QRectF(r.x() + 6, r.y() + (r.height() - 36) / 2, 36, 36)
+        paint_tile(painter, tile, index.data(KIND_ROLE) or "playlist")
+        tx = tile.right() + 10
+        f = QFont(option.font)
+        f.setBold(True)
+        painter.setFont(f)
+        painter.setPen(QColor(p.text))
+        fm = painter.fontMetrics()
+        title = fm.elidedText(index.data(TITLE_ROLE) or "", Qt.ElideRight, int(r.right() - tx - 6))
+        painter.drawText(QRectF(tx, r.y() + 7, r.right() - tx, r.height() / 2 - 5),
+                         Qt.AlignLeft | Qt.AlignVCenter, title)
+        f2 = QFont(option.font)
+        f2.setPointSizeF(max(7.5, option.font.pointSizeF() - 1.5))
+        painter.setFont(f2)
+        painter.setPen(QColor(p.muted))
+        sub = painter.fontMetrics().elidedText(index.data(SUB_ROLE) or "", Qt.ElideRight, int(r.right() - tx - 6))
+        painter.drawText(QRectF(tx, r.center().y() + 1, r.right() - tx, r.height() / 2 - 7),
+                         Qt.AlignLeft | Qt.AlignVCenter, sub)
+        painter.restore()
+
+
+class ViewHeader(QWidget):
+    """Big tile, kind label, name and count above the track table."""
+
+    def __init__(self):
+        super().__init__()
+        self.kind = "all"
+        self.tile = QLabel()
+        self.tile.setFixedSize(58, 58)
+        self.kind_label = QLabel("Library")
+        self.kind_label.setObjectName("muted")
+        self.name = QLabel("All tracks")
+        self.name.setObjectName("viewTitle")
+        self.count = QLabel("")
+        self.count.setObjectName("muted")
+        text = QVBoxLayout()
+        text.setSpacing(0)
+        text.addStretch(1)
+        text.addWidget(self.kind_label)
+        text.addWidget(self.name)
+        text.addWidget(self.count)
+        text.addStretch(1)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(12)
+        row.addWidget(self.tile)
+        row.addLayout(text, 1)
+
+    def show_view(self, kind_label: str, name: str, count: int) -> None:
+        kinds = {"Library": "all", "Playlist": "playlist", "Mix": "mix", "Folder": "folder",
+                 "Imported folder": "source"}
+        self.kind = "checks" if name == "Needs checking" else kinds.get(kind_label, "playlist")
+        self.kind_label.setText(kind_label)
+        self.name.setText(name)
+        self.count.setText(f"{count} track{'s' if count != 1 else ''}")
+        from PySide6.QtGui import QPixmap
+        pm = QPixmap(self.tile.size() * self.devicePixelRatioF())
+        pm.setDevicePixelRatio(self.devicePixelRatioF())
+        pm.fill(Qt.transparent)
+        painter = QPainter(pm)
+        painter.setRenderHint(QPainter.Antialiasing)
+        paint_tile(painter, QRectF(0, 0, 58, 58), self.kind, 10)
+        painter.end()
+        self.tile.setPixmap(pm)
+
+
+class DropZone(QFrame):
+    """Dashed area shown for an empty playlist or mix."""
+    dropped = Signal(list)
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("dropZone")
+        self.setAcceptDrops(True)
+        icon = QLabel("⬚")
+        icon.setAlignment(Qt.AlignCenter)
+        icon.setObjectName("dropIcon")
+        title = QLabel("Drag tracks here from any list")
+        title.setAlignment(Qt.AlignCenter)
+        title.setStyleSheet("font-weight: 600;")
+        sub = QLabel("or right-click tracks and choose Add to")
+        sub.setAlignment(Qt.AlignCenter)
+        sub.setObjectName("muted")
+        lay = QVBoxLayout(self)
+        lay.addStretch(1)
+        lay.addWidget(icon)
+        lay.addWidget(title)
+        lay.addWidget(sub)
+        lay.addStretch(1)
+
+    def dragEnterEvent(self, e):
+        e.acceptProposedAction() if e.mimeData().hasFormat(TRACKS_MIME) else e.ignore()
+
+    def dragMoveEvent(self, e):
+        e.acceptProposedAction() if e.mimeData().hasFormat(TRACKS_MIME) else e.ignore()
+
+    def dropEvent(self, e):
+        if e.mimeData().hasFormat(TRACKS_MIME):
+            self.dropped.emit(json.loads(bytes(e.mimeData().data(TRACKS_MIME)).decode()))
+            e.acceptProposedAction()
 
 
 class _Tree(QTreeWidget):
@@ -39,6 +197,9 @@ class _Tree(QTreeWidget):
         self.setDropIndicatorShown(True)
         self.setDragDropMode(QAbstractItemView.DragDrop)
         self.setObjectName("sidebarTree")
+        self.setItemDelegate(_ItemDelegate(self))
+        self.setMouseTracking(True)
+        self.setUniformRowHeights(True)
 
     def mimeData(self, items):
         view = items[0].data(0, VIEW_ROLE) if items else None
@@ -103,7 +264,7 @@ class Sidebar(QWidget):
         self.create_btn.setPopupMode(QToolButton.InstantPopup)
         menu = QMenu(self.create_btn)
         for kind in ("playlist", "mix", "folder"):
-            menu.addAction(f"{ICONS[kind]}  New {KIND_NAMES[kind].lower()}",
+            menu.addAction(f"New {KIND_NAMES[kind].lower()}",
                            lambda k=kind: self.create(k))
         self.create_btn.setMenu(menu)
         head = QHBoxLayout()
@@ -114,14 +275,23 @@ class Sidebar(QWidget):
         self.chips: dict[str, QPushButton] = {}
         chips = QHBoxLayout()
         chips.setSpacing(6)
-        for key, text in (("playlist", "Playlists"), ("mix", "Mixes"), ("source", "Imported")):
+        for key, text in (("playlist", "Playlists"), ("mix", "Mixes"), ("source", "Imported"),
+                          ("folder", "Folders")):
             b = QPushButton(text)
             b.setObjectName("chip")
             b.setCheckable(True)
             b.toggled.connect(lambda checked, k=key: self._chip_toggled(k, checked))
             self.chips[key] = b
-            chips.addWidget(b)
-        chips.addStretch(1)
+        # two rows like the mockup, so the chips never get squeezed
+        chips = QVBoxLayout()
+        chips.setSpacing(6)
+        for keys in (("playlist", "mix", "source"), ("folder",)):
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            for k in keys:
+                row.addWidget(self.chips[k])
+            row.addStretch(1)
+            chips.addLayout(row)
 
         self.filter = QLineEdit()
         self.filter.setPlaceholderText("Search in your library")
@@ -155,10 +325,13 @@ class Sidebar(QWidget):
     def _active_chip(self) -> str | None:
         return next((k for k, b in self.chips.items() if b.isChecked()), None)
 
-    def _item(self, text: str, view: lib.View, sub: str = "") -> QTreeWidgetItem:
-        it = QTreeWidgetItem([text if not sub else f"{text}\n{sub}"])
+    def _item(self, title: str, view: lib.View, sub: str, kind: str) -> QTreeWidgetItem:
+        it = QTreeWidgetItem([title])
         it.setData(0, VIEW_ROLE, view)
-        it.setToolTip(0, text)
+        it.setData(0, TITLE_ROLE, title)
+        it.setData(0, SUB_ROLE, sub)
+        it.setData(0, KIND_ROLE, kind)
+        it.setToolTip(0, title)
         return it
 
     def reload(self) -> None:
@@ -172,11 +345,11 @@ class Sidebar(QWidget):
         if chip is None and not needle:
             checks = sum(r.needs_check for r in lib.track_rows(self.conn))
             total = len(lib.track_rows(self.conn))
-            self.tree.addTopLevelItem(self._item(f"{ICONS['all']}  All tracks", lib.ALL, f"{total} tracks"))
-            self.tree.addTopLevelItem(self._item(f"{ICONS['checks']}  Needs checking", lib.CHECKS,
-                                                 f"{checks} tracks"))
+            self.tree.addTopLevelItem(self._item("All tracks", lib.ALL, f"Library · {total:,} tracks", "all"))
+            self.tree.addTopLevelItem(self._item("Needs checking", lib.CHECKS,
+                                                 f"Smart list · {checks} tracks", "checks"))
 
-        if chip in (None, "playlist", "mix"):
+        if chip in (None, "playlist", "mix", "folder"):
             by_parent: dict[int | None, list] = {}
             for l in lists:
                 by_parent.setdefault(l.parent_id, []).append(l)
@@ -184,7 +357,9 @@ class Sidebar(QWidget):
             def shown(l) -> bool:
                 if l.kind == "folder":
                     return any(shown(c) for c in by_parent.get(l.id, [])) or (
-                        chip is None and (not needle or needle in l.name.lower()))
+                        chip in (None, "folder") and (not needle or needle in l.name.lower()))
+                if chip == "folder":
+                    return False
                 return (chip is None or l.kind == chip) and (not needle or needle in l.name.lower())
 
             def add(parent, items):
@@ -192,8 +367,12 @@ class Sidebar(QWidget):
                     if not shown(l):
                         continue
                     pin = "📌 " if l.pinned else ""
-                    sub = "Folder" if l.kind == "folder" else f"{KIND_NAMES[l.kind]} · {l.count} tracks"
-                    it = self._item(f"{ICONS[l.kind]}  {pin}{l.name}", lib.View("list", l.id), sub)
+                    if l.kind == "folder":
+                        n = len(by_parent.get(l.id, []))
+                        sub = f"Folder · {n} item{'s' if n != 1 else ''}"
+                    else:
+                        sub = f"{KIND_NAMES[l.kind]} · {l.count} tracks" + (" · ordered" if l.kind == "mix" else "")
+                    it = self._item(f"{pin}{l.name}", lib.View("list", l.id), sub, l.kind)
                     (parent.addChild(it) if parent else self.tree.addTopLevelItem(it))
                     if l.kind == "folder":
                         add(it, by_parent.get(l.id, []))
@@ -204,8 +383,8 @@ class Sidebar(QWidget):
             for s in LS.all_sources(self.conn):
                 if needle and needle not in s.name.lower():
                     continue
-                self.tree.addTopLevelItem(self._item(f"{ICONS['source']}  {s.name}", lib.View("source", s.id),
-                                                     f"Imported folder · {s.count} tracks"))
+                self.tree.addTopLevelItem(self._item(s.name, lib.View("source", s.id),
+                                                     f"Imported folder · {s.count} files", "source"))
         self.tree.blockSignals(False)
         self._select_view(self.current, emit=False)
 

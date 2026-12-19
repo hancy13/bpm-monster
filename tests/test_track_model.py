@@ -17,11 +17,11 @@ def test_display_and_roles(qtbot):
                         flags=("disagreement",), manual=frozenset({"key"}))])
     assert m.rowCount() == 2 and m.columnCount() == len(COLUMNS)
     col = {name: i for i, name in enumerate(COLUMNS)}
-    assert m.data(m.index(0, col["BPM"])) == "123.0"
-    assert m.data(m.index(0, col[""])) == "♪"
+    assert m.data(m.index(0, col["BPM"])) == "123"
+    assert m.data(m.index(0, col[""])) == "🗎"
     assert m.data(m.index(1, col[""])) == "☁"
     assert m.data(m.index(1, col["BPM"])) == "–"
-    assert m.data(m.index(1, col["Key"])) == "10A ✓"
+    assert m.data(m.index(1, col["Key"])) == "10A 🔒"
     assert m.data(m.index(1, col["Check"])) == "sources disagree"
     assert m.data(m.index(1, col["Time"])) == "3/4"
     assert m.data(m.index(1, 0), ID_ROLE) == 2

@@ -1,135 +1,201 @@
 # src/bpmmonster/ui/detail_panel.py
-"""Right-hand panel: every candidate for the selected track, and one-click fixes."""
+"""Cards under the track table: the selected track (candidates and one-click fixes)
+and the best next tracks."""
 from __future__ import annotations
 
 import sqlite3
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import (QFrame, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel,
-                               QLineEdit, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
-                               QVBoxLayout, QWidget, QAbstractItemView, QHeaderView)
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
+                               QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from bpmmonster import library as lib
+from bpmmonster.model.values import Source
 
-FIELD_TITLES = {"bpm": "BPM", "key": "Key", "energy": "Energy (1–10)"}
-
-
-class FieldBox(QFrame):
-    def __init__(self, field: str, panel: "DetailPanel"):
-        super().__init__()
-        self.setObjectName("card")
-        self.field = field
-        heading = QLabel(FIELD_TITLES[field])
-        heading.setObjectName("section")
-        self.value_label = QLabel("–")
-        self.value_label.setObjectName("bigValue")
-        self.info_label = QLabel("")
-        self.info_label.setObjectName("muted")
-        self.info_label.setWordWrap(True)
-        self.table = QTableWidget(0, 3)
-        self.table.setObjectName("candidates")
-        self.table.setShowGrid(False)
-        self.table.setHorizontalHeaderLabels(["Source", "Value", "Confidence"])
-        self.table.verticalHeader().setVisible(False)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.table.setMaximumHeight(110)
-        self.sources: list[str] = []
-        buttons = QHBoxLayout()
-        for text, slot in (("Confirm", lambda: panel.confirm(field)),
-                           ("Use", lambda: panel.use_selected(field)),
-                           ("Edit…", lambda: panel.edit(field)),
-                           ("Clear", lambda: panel.clear(field))):
-            b = QPushButton(text)
-            b.clicked.connect(slot)
-            buttons.addWidget(b)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 12, 14, 12)
-        layout.addWidget(heading)
-        layout.addWidget(self.value_label)
-        layout.addWidget(self.info_label)
-        layout.addWidget(self.table)
-        layout.addLayout(buttons)
-
-    def show_field(self, fd: lib.FieldDetail, is_manual: bool) -> None:
-        self.value_label.setText((fd.resolved or "–") + ("  ✓ yours" if is_manual else ""))
-        warnings = ", ".join(lib.FLAG_LABELS.get(f, f) for f in fd.flags)
-        self.info_label.setText(f"confidence {fd.confidence:.0%}" + (f" · {warnings}" if warnings else ""))
-        self.sources = [c.source for c in fd.candidates]
-        self.table.setVisible(bool(fd.candidates))
-        self.table.setRowCount(len(fd.candidates))
-        for i, c in enumerate(fd.candidates):
-            for j, text in enumerate((lib.SOURCE_LABELS.get(c.source, c.source), c.value, f"{c.confidence:.0%}")):
-                self.table.setItem(i, j, QTableWidgetItem(text))
-
-    def selected_source(self) -> str | None:
-        rows = self.table.selectionModel().selectedRows()
-        return self.sources[rows[0].row()] if rows else None
+FIELD_TITLES = {"bpm": "BPM", "key": "Key", "energy": "Energy"}
 
 
-class DetailPanel(QWidget):
+def _clear(layout) -> None:
+    while layout.count():
+        item = layout.takeAt(0)
+        if item.widget():
+            item.widget().deleteLater()
+        elif item.layout():
+            _clear(item.layout())
+
+
+def _muted(text: str = "") -> QLabel:
+    lab = QLabel(text)
+    lab.setObjectName("muted")
+    return lab
+
+
+class DetailPanel(QFrame):
+    """The selected-track card."""
     changed = Signal(int)
 
     def __init__(self, conn: sqlite3.Connection):
         super().__init__()
+        self.setObjectName("card")
         self.conn = conn
         self.track_id: int | None = None
+        self.field = "bpm"
+        self.detail: lib.TrackDetail | None = None
+
         self.title_label = QLabel("Select a track")
         self.title_label.setObjectName("title")
-        self.title_label.setWordWrap(True)
-        self.sub_label = QLabel("")
+        self.sub_label = _muted()
         self.sub_label.setWordWrap(True)
-        self.sub_label.setObjectName("muted")
-        self.boxes = {f: FieldBox(f, self) for f in ("bpm", "key", "energy")}
-        self.bpm_box, self.key_box, self.energy_box = self.boxes["bpm"], self.boxes["key"], self.boxes["energy"]
+
+        self.field_group = QButtonGroup(self)
+        self.field_group.setExclusive(True)
+        tabs = QHBoxLayout()
+        tabs.setSpacing(6)
+        for f in ("bpm", "key", "energy"):
+            b = QPushButton(FIELD_TITLES[f])
+            b.setObjectName("chip")
+            b.setCheckable(True)
+            b.setChecked(f == "bpm")
+            b.clicked.connect(lambda _=False, f=f: self.set_field(f))
+            self.field_group.addButton(b)
+            tabs.addWidget(b)
+        tabs.addStretch(1)
         self.time_combo = QComboBox()
         self.time_combo.addItems(lib.TIME_SIGNATURES)
+        self.time_combo.setToolTip("Time signature")
         self.time_combo.activated.connect(lambda _: self._act(
             lambda: lib.set_time_signature(self.conn, self.track_id, self.time_combo.currentText())))
         self.genre_edit = QLineEdit()
-        self.genre_edit.setPlaceholderText("Reggaeton")
+        self.genre_edit.setPlaceholderText("Genre")
+        self.genre_edit.setMaximumWidth(140)
         self.genre_edit.editingFinished.connect(self._genre_edited)
-        form = QFormLayout()
-        form.addRow("Time signature", self.time_combo)
-        form.addRow("Genre", self.genre_edit)
-        meta = QFrame()
-        meta.setObjectName("card")
-        meta.setLayout(form)
-        form.setContentsMargins(14, 12, 14, 12)
+        tabs.addWidget(self.time_combo)
+        tabs.addWidget(self.genre_edit)
+
+        self.cand_title = QLabel("BPM candidates")
+        self.cand_title.setObjectName("section")
+        self.cand_grid = QGridLayout()
+        self.cand_grid.setHorizontalSpacing(18)
+        self.cand_grid.setVerticalSpacing(2)
+        self.reason = QLabel("")
+        self.reason.setObjectName("reason")
+        self.reason.setWordWrap(True)
+        self.buttons = QHBoxLayout()
+        self.buttons.setSpacing(8)
+
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout.setContentsMargins(14, 12, 14, 14)
+        layout.setSpacing(8)
         layout.addWidget(self.title_label)
         layout.addWidget(self.sub_label)
-        for b in self.boxes.values():
-            layout.addWidget(b)
-        layout.addWidget(meta)
+        layout.addLayout(tabs)
+        layout.addWidget(self.cand_title)
+        layout.addLayout(self.cand_grid)
+        layout.addWidget(self.reason)
+        layout.addLayout(self.buttons)
         layout.addStretch(1)
-        self.setEnabled(False)
+        self.show_track(None)
+
+    # --- showing ------------------------------------------------------------
+    def set_field(self, field: str) -> None:
+        self.field = field
+        for b in self.field_group.buttons():
+            b.setChecked(b.text() == FIELD_TITLES[field])
+        self._render()
 
     def show_track(self, track_id: int | None) -> None:
         self.track_id = track_id
-        if track_id is None:
-            self.setEnabled(False)
+        self.detail = lib.track_detail(self.conn, track_id) if track_id is not None else None
+        self._render()
+
+    def _render(self) -> None:
+        _clear(self.cand_grid)
+        _clear(self.buttons)
+        d = self.detail
+        for w in (self.cand_title, self.reason, self.time_combo, self.genre_edit):
+            w.setVisible(d is not None)
+        for b in self.field_group.buttons():
+            b.setVisible(d is not None)
+        if d is None:
             self.title_label.setText("Select a track")
+            self.sub_label.setText("Pick a track to see where its BPM, key and energy came from.")
             return
-        d = lib.track_detail(self.conn, track_id)
-        self.setEnabled(True)
         r = d.row
-        self.title_label.setText(f"{r.artist} – {r.title}" if r.artist else r.title)
-        source = "has audio" if r.has_audio else "metadata only"
-        reason = (d.status_reason or "").split(":")[0][:60]
-        extra = f" · {r.status} ({reason})" if r.status != "ok" else ""
-        online = f" · online: {d.lookup.status}" if d.lookup else ""
-        self.sub_label.setText(f"{source}{extra}{online}")
-        self.sub_label.setToolTip(d.path or '')
-        for f, box in self.boxes.items():
-            box.show_field(d.fields[f], f in r.manual)
+        self.title_label.setText(r.title or "(untitled)")
+        bits = [r.artist or "Unknown artist"]
+        if r.genre:
+            bits.append(r.genre.lower())
+        bits.append("has audio" if r.has_audio else "metadata only")
+        if r.status != "ok":
+            bits.append(f"{r.status} ({(d.status_reason or '').split(':')[0][:50]})")
+        self.sub_label.setText(" · ".join(bits))
+        self.sub_label.setToolTip(d.path or "")
         self.time_combo.setCurrentText(r.time_signature)
         self.genre_edit.setText(r.genre or "")
 
+        fd = d.fields[self.field]
+        self.cand_title.setText(f"{FIELD_TITLES[self.field]} candidates")
+        if not fd.candidates:
+            self.cand_grid.addWidget(_muted("No values yet"), 0, 0)
+        for i, c in enumerate(fd.candidates):
+            name = QLabel(lib.SOURCE_LABELS.get(c.source, c.source))
+            value = QLabel(lib._fmt(c.value) if self.field != "key" else c.value)
+            conf = _muted(f"{c.confidence:.2f}")
+            self.cand_grid.addWidget(name, i, 0)
+            self.cand_grid.addWidget(value, i, 1)
+            self.cand_grid.addWidget(conf, i, 2)
+        self.cand_grid.setColumnStretch(0, 3)
+        self.cand_grid.setColumnStretch(1, 1)
+        self.cand_grid.setColumnStretch(2, 1)
+
+        text = lib.explain(d, self.field)
+        self.reason.setText(text or "")
+        self.reason.setVisible(bool(text))
+
+        shown = self._shown(fd.resolved)
+        is_manual = self.field in r.manual
+        if fd.resolved is not None:
+            confirm = QPushButton(f"🔒 Yours: {shown}" if is_manual else f"✓  Confirm {shown}")
+            confirm.setEnabled(not is_manual)
+            confirm.clicked.connect(lambda: self.confirm(self.field))
+            self.buttons.addWidget(confirm)
+        others = []
+        for c in fd.candidates:
+            if c.source == Source.MANUAL or self._same(c.value, fd.resolved):
+                continue
+            if any(self._same(c.value, o.value) for o in others):
+                continue
+            others.append(c)
+        for c in others[:2]:
+            b = QPushButton(f"Use {self._shown(c.value)}")
+            b.setToolTip(f"From {lib.SOURCE_LABELS.get(c.source, c.source)}")
+            b.clicked.connect(lambda _=False, src=c.source: self.use(self.field, src))
+            self.buttons.addWidget(b)
+        edit = QPushButton("✎")
+        edit.setToolTip(f"Type a {FIELD_TITLES[self.field]} yourself")
+        edit.setFixedWidth(40)
+        edit.clicked.connect(lambda: self.edit(self.field))
+        self.buttons.addWidget(edit)
+        if is_manual:
+            undo = QPushButton("Undo mine")
+            undo.setToolTip("Go back to the automatic value")
+            undo.clicked.connect(lambda: self.clear(self.field))
+            self.buttons.addWidget(undo)
+        self.buttons.addStretch(1)
+
+    def _shown(self, v: str | None) -> str:
+        if v is None:
+            return "–"
+        return v if self.field == "key" else lib._fmt(v)
+
+    def _same(self, a: str | None, b: str | None) -> bool:
+        if a is None or b is None:
+            return False
+        if self.field == "key":
+            return a.upper() == b.upper()
+        return abs(float(a) - float(b)) < 0.05
+
+    # --- actions --------------------------------------------------------------
     def _act(self, action) -> None:
         if self.track_id is None:
             return
@@ -145,15 +211,11 @@ class DetailPanel(QWidget):
     def confirm(self, field: str) -> None:
         self._act(lambda: lib.confirm_value(self.conn, self.track_id, field))
 
-    def use_selected(self, field: str) -> None:
-        source = self.boxes[field].selected_source()
-        if source is None:
-            QMessageBox.information(self, "BPM Monster", "Select a row in the table first.")
-            return
+    def use(self, field: str, source: str) -> None:
         self._act(lambda: lib.use_candidate(self.conn, self.track_id, field, source))
 
     def edit(self, field: str) -> None:
-        current = self.boxes[field].value_label.text().split()[0]
+        current = self.detail.fields[field].resolved or "" if self.detail else ""
         text, ok = QInputDialog.getText(self, "BPM Monster", f"New {FIELD_TITLES[field]}:", text=current)
         if ok and text.strip():
             self._act(lambda: lib.set_manual(self.conn, self.track_id, field, text.strip()))
@@ -162,8 +224,65 @@ class DetailPanel(QWidget):
         self._act(lambda: lib.clear_manual(self.conn, self.track_id, field))
 
     def _genre_edited(self) -> None:
-        if self.track_id is None:
+        if self.track_id is None or self.detail is None:
             return
-        current = lib.track_detail(self.conn, self.track_id).row.genre or ""
-        if self.genre_edit.text().strip() != current:
+        if self.genre_edit.text().strip() != (self.detail.row.genre or ""):
             self._act(lambda: lib.set_genre(self.conn, self.track_id, self.genre_edit.text()))
+
+
+class NextTracksCard(QFrame):
+    """Best next tracks for the selected one. Click a row to jump to it."""
+    picked = Signal(int)
+
+    def __init__(self, conn: sqlite3.Connection):
+        super().__init__()
+        self.setObjectName("card")
+        self.conn = conn
+        title = QLabel("Best next tracks")
+        title.setObjectName("title")
+        self.grid = QGridLayout()
+        self.grid.setHorizontalSpacing(18)
+        self.grid.setVerticalSpacing(3)
+        self.note = _muted("Hover a score for its breakdown: key, BPM, energy")
+        self.note.setWordWrap(True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 14)
+        layout.setSpacing(8)
+        layout.addWidget(title)
+        layout.addLayout(self.grid)
+        layout.addWidget(self.note)
+        layout.addStretch(1)
+        self.show_track(None)
+
+    def show_track(self, track_id: int | None) -> None:
+        _clear(self.grid)
+        if track_id is None:
+            self.note.setText("Select a track to see what mixes well after it.")
+            return
+        nxt = lib.best_next(self.conn, track_id)
+        if not nxt:
+            self.note.setText("Nothing within 8% BPM of this track yet.")
+            return
+        self.note.setText("Hover a score for its breakdown: key, BPM, energy")
+        for j, h in enumerate(("Track", "BPM", "Key", "Score")):
+            self.grid.addWidget(_muted(h), 0, j)
+        for i, n in enumerate(nxt, start=1):
+            name = QPushButton(n.row.title)
+            name.setObjectName("link")
+            name.setToolTip(f"{n.row.artist} – {n.row.title}")
+            name.setCursor(Qt.PointingHandCursor)
+            name.clicked.connect(lambda _=False, tid=n.row.id: self.picked.emit(tid))
+            self.grid.addWidget(name, i, 0)
+            self.grid.addWidget(QLabel(lib._fmt(n.row.bpm)), i, 1)
+            self.grid.addWidget(QLabel(n.row.key or "–"), i, 2)
+            kind = "warn" if n.blocked else ("ok" if n.score >= 85 else "accent" if n.score >= 70 else "warn")
+            pill = QLabel(n.row.time_signature if n.blocked else str(n.score))
+            pill.setObjectName(f"pill_{kind}")
+            pill.setToolTip(("Different time signature: avoid unless you hard-cut. " if n.blocked else "")
+                            + n.reason)
+            pill.setAlignment(Qt.AlignCenter)
+            box = QHBoxLayout()
+            box.addWidget(pill)
+            box.addStretch(1)
+            self.grid.addLayout(box, i, 3)
+        self.grid.setColumnStretch(0, 3)

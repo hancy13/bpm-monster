@@ -7,13 +7,14 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from bpmmonster.library import FLAG_LABELS, CHECK_FLAGS, TrackRow
 from bpmmonster.model.values import Flag
 
-COLUMNS = ("", "Artist", "Title", "BPM", "Key", "Energy", "Time", "Check")
+COLUMNS = ("", "Title", "Artist", "BPM", "Key", "Heard key", "Energy", "Time", "Check")
+LOCK = "🔒"
 ID_ROLE = Qt.UserRole + 1
 SORT_ROLE = Qt.UserRole + 2
 PILLS_ROLE = Qt.UserRole + 3       # list of (label, kind) drawn by theme.PillDelegate
 PILL_TEXT_ROLE = Qt.UserRole + 4   # text drawn before the pills (None = pills only)
 CHECK_PILLS = {
-    Flag.HALF_DOUBLE: "confirm ½/×2",
+    Flag.HALF_DOUBLE: "confirm",
     Flag.DISAGREEMENT: "sources disagree",
     Flag.TRIPLET: "2:3 relation",
     Flag.OUTSIDE_GENRE: "genre range?",
@@ -26,6 +27,13 @@ def _check_pills(r: TrackRow) -> list[tuple[str, str]]:
     if not pills and r.manual:
         pills.append(("manual", "ok"))
     return pills
+
+
+def _bpm_text(v: str | None) -> str | None:
+    if not v:
+        return None
+    f = float(v)
+    return f"{f:.0f}" if abs(f - round(f)) < 0.05 else f"{f:.1f}"
 
 
 def _check_text(r: TrackRow) -> str:
@@ -72,6 +80,8 @@ class TrackTableModel(QAbstractTableModel):
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
             return COLUMNS[section]
+        if orientation == Qt.Horizontal and role == Qt.TextAlignmentRole:
+            return int(Qt.AlignLeft | Qt.AlignVCenter)
         return None
 
     def data(self, index, role=Qt.DisplayRole):
@@ -84,8 +94,8 @@ class TrackTableModel(QAbstractTableModel):
         if role == PILLS_ROLE:
             if name == "Check":
                 return _check_pills(r)
-            if name == "BPM" and Flag.HALF_DOUBLE in r.flags:
-                return [("½/×2", "warn")]
+            if name == "BPM" and r.bpm_mark:
+                return [(r.bpm_mark, "warn")]
             if name == "Time" and r.time_signature != "4/4":
                 return [(r.time_signature, "accent")]
             return None
@@ -101,15 +111,17 @@ class TrackTableModel(QAbstractTableModel):
         if role != Qt.DisplayRole:
             return None
         if name == "":
-            return "♪" if r.has_audio else "☁"
+            return "🗎" if r.has_audio else "☁"
         if name == "Artist":
             return r.artist
         if name == "Title":
             return r.title
         if name == "BPM":
-            return self._mark(f"{float(r.bpm):.1f}" if r.bpm else None, "bpm", r)
+            return self._mark(_bpm_text(r.bpm), "bpm", r)
         if name == "Key":
             return self._mark(r.key, "key", r)
+        if name == "Heard key":  # becomes the key after stretching once a mix sets the tempo
+            return r.key or "–"
         if name == "Energy":
             return self._mark(f"{float(r.energy):.0f}" if r.energy else None, "energy", r)
         if name == "Time":
@@ -120,4 +132,4 @@ class TrackTableModel(QAbstractTableModel):
     def _mark(text: str | None, field: str, r: TrackRow) -> str:
         if text is None:
             return "–"
-        return f"{text} ✓" if field in r.manual else text
+        return f"{text} {LOCK}" if field in r.manual else text

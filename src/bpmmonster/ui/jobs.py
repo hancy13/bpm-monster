@@ -47,3 +47,18 @@ def lookup_job(client: SearchClient) -> Job:
         return (f"{rep.matched} matched, {rep.suggested} suggestions, {rep.no_match} not found, "
                 f"{rep.errors} errors. {ATTRIBUTION}")
     return run
+
+
+def analyze_job(workers: int | None = None) -> Job:
+    def run(conn: sqlite3.Connection, progress: Progress) -> str:
+        done = 0
+
+        def on_result(r):
+            nonlocal done
+            done += 1
+            progress(f"Analysed {done}: {Path(r.path).name}")
+
+        results = analyze_pending(conn, workers=workers, on_result=on_result)
+        failed = sum(1 for r in results if r.error)
+        return f"{len(results)} analysed, {failed} failed" if results else "Everything is already analysed"
+    return run

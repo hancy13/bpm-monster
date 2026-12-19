@@ -69,30 +69,42 @@ def stylesheet(p: Palette) -> str:
     QLabel#title {{ font-size: 15px; font-weight: 600; }}
     QLabel#bigValue {{ font-size: 20px; font-weight: 600; }}
     QLabel#section {{ color: {p.muted}; font-size: 12px; }}
-    QLabel#reason {{ background: {p.pills['warn'][0]}; color: {p.pills['warn'][1]};
+    QWidget#panel QLabel#reason, QLabel#reason {{ background: {p.pills['warn'][0]}; color: {p.pills['warn'][1]};
         border-radius: 8px; padding: 6px 8px; font-size: 12px; }}
-    QLabel#pill {{ background: {p.pills['warn'][0]}; color: {p.pills['warn'][1]};
+    QWidget#panel QLabel#pill , QLabel#pill {{ background: {p.pills['warn'][0]}; color: {p.pills['warn'][1]};
         border-radius: 8px; padding: 2px 8px; font-size: 12px; }}
     QTableView {{
-        background: {p.surface}; border: 1px solid {p.border}; border-radius: 12px;
+        background: {p.page}; border: 1px solid {p.border}; border-radius: 12px;
         gridline-color: transparent; selection-background-color: {p.selected};
         selection-color: {p.text}; alternate-background-color: {p.surface}; }}
     QTableView::item {{ border-bottom: 1px solid {p.border}; padding: 0 6px; }}
     QTableView::item:selected {{ background: {p.selected}; color: {p.text}; }}
     QTableView#candidates {{ border: none; border-radius: 0; }}
     QHeaderView::section {{
-        background: {p.surface}; color: {p.muted}; border: none;
-        border-bottom: 1px solid {p.border}; padding: 6px 6px; font-size: 12px; font-weight: 500; }}
+        background: {p.page}; color: {p.muted}; border: none;
+        border-bottom: 1px solid {p.border}; padding: 6px 6px; text-align: left; font-size: 12px; font-weight: 500; }}
     QWidget#sidebar {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 12px; }}
     QWidget#sidebar QLabel {{ background: transparent; }}
     QTreeWidget#sidebarTree {{ background: transparent; border: none; outline: 0; }}
-    QTreeWidget#sidebarTree::item {{ padding: 6px 6px; border-radius: 8px; }}
-    QTreeWidget#sidebarTree::item:hover {{ background: {p.hover}; }}
-    QTreeWidget#sidebarTree::item:selected {{ background: {p.selected}; color: {p.text}; }}
-    QPushButton#chip {{ border-radius: 12px; padding: 3px 12px; font-size: 12px; }}
+    QTreeWidget#sidebarTree::item {{ background: transparent; }}
+    QPushButton#chip {{ border-radius: 12px; padding: 3px 10px; font-size: 12px; }}
     QPushButton#chip:checked {{ background: {p.text}; color: {p.surface}; border-color: {p.text}; }}
     QLabel#viewTitle {{ font-size: 20px; font-weight: 600; padding: 4px 2px; }}
-    QSplitter::handle {{ background: {p.page}; width: 10px; }}
+    QWidget#panel {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 12px; }}
+    QWidget#panel QLabel {{ background: transparent; }}
+    QFrame#card {{ background: {p.page}; border: 1px solid {p.border}; border-radius: 12px; }}
+    QFrame#dropZone {{ border: 1.5px dashed {p.border_strong}; border-radius: 12px; background: transparent; }}
+    QLabel#dropIcon {{ font-size: 22px; color: {p.muted}; }}
+    QPushButton#checkPill {{ background: {p.pills['warn'][0]}; color: {p.pills['warn'][1]};
+        border: none; border-radius: 8px; padding: 4px 10px; font-size: 12px; }}
+    QPushButton#checkPill:checked {{ background: {p.pills['warn'][1]}; color: {p.pills['warn'][0]}; }}
+    QPushButton#link {{ border: none; padding: 0; text-align: left; background: transparent; }}
+    QPushButton#link:hover {{ color: {p.accent}; text-decoration: underline; }}
+    QWidget#panel QLabel#pill_ok, QLabel#pill_ok {{ background: {p.pills['ok'][0]}; color: {p.pills['ok'][1]}; border-radius: 6px; padding: 1px 7px; font-size: 11px; }}
+    QWidget#panel QLabel#pill_accent, QLabel#pill_accent {{ background: {p.pills['accent'][0]}; color: {p.pills['accent'][1]}; border-radius: 6px; padding: 1px 7px; font-size: 11px; }}
+    QWidget#panel QLabel#pill_warn, QLabel#pill_warn {{ background: {p.pills['warn'][0]}; color: {p.pills['warn'][1]}; border-radius: 6px; padding: 1px 7px; font-size: 11px; }}
+    QToolButton#more {{ border: 1px solid {p.border_strong}; border-radius: 8px; padding: 4px 10px; }}
+    QSplitter::handle {{ background: transparent; width: 12px; height: 12px; }}
     QStatusBar {{ background: {p.page}; color: {p.muted}; }}
     QStatusBar QLabel {{ color: {p.muted}; font-size: 12px; }}
     QProgressBar {{ border: none; background: {p.hover}; border-radius: 3px; max-height: 6px; }}

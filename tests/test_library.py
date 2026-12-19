@@ -95,3 +95,29 @@ def test_time_signature_and_genre(conn, ids):
     assert (row.time_signature, row.genre) == ("3/4", "Reggaeton")
     with pytest.raises(ValueError):
         lib.set_time_signature(conn, tid, "5/4")
+
+
+def test_explain_and_bpm_mark(tmp_path):
+    c = connect(tmp_path / "x.sqlite")
+    tid, _ = T.upsert_file_track(c, Info(str(tmp_path / "r.wav"), "h9", "Two", "B", genre="Reggaeton"))
+    T.set_candidate(c, tid, Candidate("bpm", "184.10", Source.ANALYSIS, 0.62))
+    T.set_candidate(c, tid, Candidate("bpm", "92.00", Source.GETSONGBPM, 0.8))
+    resolve_track(c, tid)
+    d = lib.track_detail(c, tid)
+    assert d.row.bpm_mark == "½"
+    text = lib.explain(d, "bpm")
+    assert text.startswith("Halved 184.1 to 92") and "reggaeton" in text and "matches online" in text
+
+
+def test_best_next_prefers_compatible_keys(tmp_path):
+    c = connect(tmp_path / "y.sqlite")
+    ids = {}
+    for name, bpm, key in (("me", "124", "8A"), ("adj", "125", "9A"), ("clash", "124", "3B"), ("far", "150", "8A")):
+        tid, _ = T.upsert_file_track(c, Info(str(tmp_path / f"{name}.wav"), name, name, "X"))
+        T.set_candidate(c, tid, Candidate("bpm", bpm, Source.MANUAL, 1.0))
+        T.set_candidate(c, tid, Candidate("key", key, Source.MANUAL, 1.0))
+        resolve_track(c, tid)
+        ids[name] = tid
+    nxt = lib.best_next(c, ids["me"])
+    assert [n.row.title for n in nxt] == ["adj", "clash"]
+    assert nxt[0].score > nxt[1].score
