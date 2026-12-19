@@ -1,9 +1,9 @@
 # src/bpmmonster/ui/settings_dialog.py
-"""Settings: API key, score weights, stretch mode."""
+"""Settings: API key, Spotify, score weights, stretch mode."""
 from __future__ import annotations
 
-from PySide6.QtWidgets import (QButtonGroup, QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit,
-                               QRadioButton, QSpinBox, QVBoxLayout)
+from PySide6.QtWidgets import (QButtonGroup, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
+                               QLineEdit, QPushButton, QRadioButton, QSpinBox, QVBoxLayout)
 
 from bpmmonster import settings
 from bpmmonster.harmony.scoring import Weights
@@ -20,6 +20,15 @@ class SettingsDialog(QDialog):
         self.spins = {}
         form = QFormLayout()
         form.addRow("GetSongBPM API key", self.key_edit)
+        self.spotify_id = QLineEdit(settings.spotify_client_id() or "")
+        self.spotify_id.setPlaceholderText("from developer.spotify.com/dashboard")
+        self.disconnect_btn = QPushButton("Disconnect Spotify")
+        self.disconnect_btn.setEnabled(settings.spotify_tokens() is not None)
+        self.disconnect_btn.clicked.connect(self.disconnect_spotify)
+        sp_row = QHBoxLayout()
+        sp_row.addWidget(self.spotify_id, 1)
+        sp_row.addWidget(self.disconnect_btn)
+        form.addRow("Spotify Client ID", sp_row)
         form.addRow(QLabel("Pair score weights (relative)"))
         for name, label in (("key", "Key"), ("bpm", "BPM"), ("energy", "Energy"), ("tags", "Tags / genre")):
             sp = QSpinBox()
@@ -45,8 +54,14 @@ class SettingsDialog(QDialog):
     def save(self) -> None:
         if self.key_edit.text().strip():
             settings.set_getsongbpm_key(self.key_edit.text())
+        if self.spotify_id.text().strip() != (settings.spotify_client_id() or ""):
+            settings.set_spotify_client_id(self.spotify_id.text().strip())
         settings.set_weights(Weights(**{k: float(sp.value()) for k, sp in self.spins.items()}))
         settings.set_stretch_mode("keylock" if self.keylock.isChecked() else "pitch")
+
+    def disconnect_spotify(self) -> None:
+        settings.clear_spotify_tokens()
+        self.disconnect_btn.setEnabled(False)
 
     def _accept(self) -> None:
         self.save()

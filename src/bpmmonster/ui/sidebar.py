@@ -131,7 +131,7 @@ class ViewHeader(QWidget):
 
     def show_view(self, kind_label: str, name: str, count: int) -> None:
         kinds = {"Library": "all", "Playlist": "playlist", "Mix": "mix", "Folder": "folder",
-                 "Imported folder": "source"}
+                 "Imported folder": "source", "Spotify playlist": "spotify", "Apple Music playlist": "apple"}
         self.kind = "checks" if name == "Needs checking" else kinds.get(kind_label, "playlist")
         self.kind_label.setText(kind_label)
         self.name.setText(name)
@@ -248,6 +248,7 @@ class _Tree(QTreeWidget):
 class Sidebar(QWidget):
     view_changed = Signal(object)   # lib.View
     lists_changed = Signal()        # playlists or their contents changed
+    resync_source = Signal(int)     # Spotify re-sync / Apple re-import of a source id
 
     def __init__(self, conn: sqlite3.Connection):
         super().__init__()
@@ -384,9 +385,21 @@ class Sidebar(QWidget):
                 if needle and needle not in s.name.lower():
                     continue
                 self.tree.addTopLevelItem(self._item(s.name, lib.View("source", s.id),
-                                                     f"Imported folder · {s.count} files", "source"))
+                                                     self._source_sub(s), self._source_kind(s)))
         self.tree.blockSignals(False)
         self._select_view(self.current, emit=False)
+
+    @staticmethod
+    def _source_kind(s) -> str:
+        return s.kind if s.kind in ("spotify", "apple") else "source"
+
+    def _source_sub(self, s) -> str:
+        if s.kind == "apple":
+            return f"Imported · Apple Music XML · {s.count} tracks"
+        if s.kind == "spotify":
+            synced = LS.source_meta(self.conn, s.id).get("synced")
+            return "Imported · Spotify" + (f" · synced {synced}" if synced else f" · {s.count} tracks")
+        return f"Imported folder · {s.count} files"
 
     def _select_view(self, view: lib.View, emit: bool = True) -> None:
         def walk(item):
@@ -477,6 +490,11 @@ class Sidebar(QWidget):
             menu.addAction("Delete…", lambda: self._delete(lid))
         elif view and view.kind == "source":
             sid = view.id
+            kind = next((x.kind for x in LS.all_sources(self.conn) if x.id == sid), "folder")
+            if kind == "spotify":
+                menu.addAction("Re-sync", lambda: self.resync_source.emit(sid))
+            elif kind == "apple":
+                menu.addAction("Re-import", lambda: self.resync_source.emit(sid))
             menu.addAction("Remove from sidebar", lambda: self._remove_source(sid))
         else:
             for k in ("playlist", "mix", "folder"):

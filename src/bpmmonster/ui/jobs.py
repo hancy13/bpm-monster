@@ -71,3 +71,105 @@ def mix_job(list_id: int, s, budget_s: float = 2.0, seed: int = 0) -> Job:
         b = lib.build_mix(conn, list_id, s, budget_s=budget_s, seed=seed)
         return f"Mix built: {len(b.order)} tracks" + (" · " + " · ".join(b.notes) if b.notes else "")
     return run
+
+
+def _lookup_if_key(conn: sqlite3.Connection, progress: Progress) -> None:
+    from bpmmonster import settings
+    key = settings.getsongbpm_key()
+    if not key:
+        return  # no key: skip quietly
+    from bpmmonster.lookup.getsongbpm import GetSongBPM
+    progress("Looking up BPMs online…")
+    lookup_pending(conn, GetSongBPM(key))
+
+
+def _missing_bpm(conn: sqlite3.Connection, track_ids: set[int]) -> int:
+    from bpmmonster import library as lib
+    return sum(1 for r in lib.track_rows(conn) if r.id in track_ids and not r.bpm)
+
+
+def _source_ids(conn: sqlite3.Connection, kind: str) -> set[int]:
+    from bpmmonster.store import lists as LS
+    return {t for s in LS.all_sources(conn) if s.kind == kind for t in LS.source_track_ids(conn, s.id)}
+
+
+def apple_job(xml_path: str | Path, playlist_ids: list[str]) -> Job:
+    def run(conn: sqlite3.Connection, progress: Progress) -> str:
+        from bpmmonster.pipeline import import_apple
+        progress("Reading the Apple Music library…")
+        rep = import_apple(conn, xml_path, playlist_ids)
+        progress("Analysing new files…")
+        analyze_pending(conn)
+        _lookup_if_key(conn, progress)
+        missing = _missing_bpm(conn, _source_ids(conn, "apple"))
+        n = rep.playlists
+        return (f"Imported {n} playlist{'s' if n != 1 else ''}: {rep.files} files, {rep.cloud} cloud"
+                f" · {missing} still need a BPM")
+    return run
+
+
+def spotify_client(conn=None):
+    """A SpotifyClient from saved settings; refreshed tokens are saved back."""
+    from bpmmonster import settings
+    from bpmmonster.importers.spotify import SpotifyClient, SpotifyError
+    cid, tokens = settings.spotify_client_id(), settings.spotify_tokens()
+    if not cid or not tokens:
+        raise SpotifyError("Spotify is not connected")
+    return SpotifyClient(cid, tokens, settings.set_spotify_tokens)
+
+
+def spotify_connect_job(client_id: str, out: dict) -> Job:
+    """Opens nothing itself: the dialog opens the browser with out['url'] first; this waits for the
+    callback, exchanges the code and saves the tokens (never logged)."""
+    def run(conn: sqlite3.Connection, progress: Progress) -> str:
+        from bpmmonster import settings
+        from bpmmonster.importers.spotify import exchange_code, wait_for_code
+        progress("Waiting for Spotify in your browser…")
+        code = wait_for_code(out["state"])
+        settings.set_spotify_tokens(exchange_code(client_id, code, out["verifier"]))
+        return "Connected to Spotify"
+    return run
+
+
+def spotify_playlists_job(out: list) -> Job:
+    def run(conn: sqlite3.Connection, progress: Progress) -> str:
+        progress("Fetching your Spotify playlists…")
+        out.extend(spotify_client().playlists())
+        return f"{len(out)} Spotify playlists"
+    return run
+
+
+def spotify_job(playlist_ids: list[str], playlists: dict | None = None, skip_unchanged: bool = False) -> Job:
+    """Imports (or re-syncs) Spotify playlists. `playlists` maps id → SpotifyPlaylist if known."""
+    def run(conn: sqlite3.Connection, progress: Progress) -> str:
+        from datetime import date
+        from bpmmonster.pipeline import import_spotify_playlist
+        from bpmmonster.store import lists as LS
+        client = spotify_client()
+        known = dict(playlists or {})
+        if any(pid not in known for pid in playlist_ids):
+            known.update({p.id: p for p in client.playlists()})
+        done = skipped = cloud = 0
+        for pid in playlist_ids:
+            p = known.get(pid)
+            if p is None:
+                continue
+            src = next((s for s in LS.all_sources(conn)
+                        if s.kind == "spotify" and s.location == f"playlist:{pid}"), None)
+            if skip_unchanged and src and LS.source_meta(conn, src.id).get("snapshot") == p.snapshot_id:
+                skipped += 1
+                continue
+            progress(f"Importing {p.name}…")
+            rep = import_spotify_playlist(conn, p, client.playlist_tracks(pid))
+            sid = next(s.id for s in LS.all_sources(conn)
+                       if s.kind == "spotify" and s.location == f"playlist:{pid}")
+            LS.set_source_meta(conn, sid, {**LS.source_meta(conn, sid), "synced": date.today().isoformat()})
+            done += 1
+            cloud += rep.cloud
+        _lookup_if_key(conn, progress)
+        missing = _missing_bpm(conn, _source_ids(conn, "spotify"))
+        msg = f"Imported {done} Spotify playlist{'s' if done != 1 else ''}: {cloud} tracks"
+        if skipped:
+            msg += f" · {skipped} unchanged"
+        return msg + f" · {missing} still need a BPM"
+    return run

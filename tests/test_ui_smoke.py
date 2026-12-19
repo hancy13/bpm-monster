@@ -124,3 +124,28 @@ def test_build_mix_from_ui(tmp_path, qtbot):
     rows = lib.set_rows(win.conn, mix)
     assert rows[0].position == 1 and len(rows) == 2
     win.close()
+
+
+def test_streaming_sources_show_in_sidebar(tmp_path, qtbot):
+    from bpmmonster.importers.spotify import SpotifyPlaylist, SpotifyTrack
+    from bpmmonster.pipeline import import_spotify_playlist
+    from bpmmonster.store import lists as LS
+    from bpmmonster.ui.import_dialogs import PlaylistPicker
+    db, a = make_db(tmp_path)
+    win = MainWindow(db)
+    qtbot.addWidget(win)
+    import_spotify_playlist(win.conn, SpotifyPlaylist("abc", "Steroids", "s1", 1, "me"),
+                            [SpotifyTrack("t1", "Bruja", "Artist A", 201.0)])
+    win.sidebar.reload()
+    sid = next(s.id for s in LS.all_sources(win.conn) if s.kind == "spotify")
+    win.sidebar.select(lib.View("source", sid))
+    assert win.view_title.text() == "Steroids"
+    assert win.proxy.rowCount() == 1
+    assert "without BPM" in win.count_label.text()
+
+    picker = PlaylistPicker([("p1", "One · 3 tracks", False), ("p2", "Two · 1 track", True)])
+    qtbot.addWidget(picker)
+    assert picker.selected_ids() == ["p2"]
+    picker.set_all(True)
+    assert picker.selected_ids() == ["p1", "p2"]
+    win.close()

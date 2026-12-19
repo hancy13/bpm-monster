@@ -20,7 +20,8 @@ from bpmmonster.ui.sidebar import DropZone, ViewHeader
 from bpmmonster.ui.sidebar import Sidebar
 from bpmmonster.store import lists as LS
 from PySide6.QtWidgets import QHBoxLayout, QMenu, QPushButton, QStackedWidget, QToolButton, QVBoxLayout, QWidget
-from bpmmonster.ui.jobs import analyze_job, lookup_job, mix_job, scan_job
+from bpmmonster.ui.jobs import (analyze_job, apple_job, lookup_job, mix_job, scan_job, spotify_job,
+                               spotify_playlists_job)
 from bpmmonster.ui.curve_chart import MixCard
 from bpmmonster.ui.sidebar import TRACKS_MIME
 from bpmmonster.store import mixes as M
@@ -84,8 +85,8 @@ class MainWindow(QMainWindow):
 
         # toolbar row (inside the page, like the mockup)
         self.act_import = self._tool("🗀  Import folder", self.import_folder)
-        self.act_spotify = self._tool("◉  Spotify", lambda: self._later("Spotify playlists", 6))
-        self.act_apple = self._tool("♫  Apple Music XML", lambda: self._later("Apple Music / iTunes XML", 6))
+        self.act_spotify = self._tool("◉  Spotify", self.import_spotify)
+        self.act_apple = self._tool("♫  Apple Music XML", self.import_apple)
         self.act_analyze = self._tool("∿  Analyze", self.analyze)
         self.act_lookup = self._tool("⌕  Online lookup", self.online_lookup)
         self.act_build = self._tool("⇄  Build mix order", self.build_mix_order)
@@ -173,6 +174,7 @@ class MainWindow(QMainWindow):
         self.sidebar.setMaximumWidth(380)
         self.sidebar.view_changed.connect(self._view_changed)
         self.sidebar.lists_changed.connect(lambda: self.refresh())
+        self.sidebar.resync_source.connect(self.resync_source)
 
         self.header = ViewHeader()
         self.view_title = self.header.name
@@ -264,6 +266,13 @@ class MainWindow(QMainWindow):
         self.checks_only.setText(f"⚠  {checks} need checking")
         self.checks_only.setVisible(checks > 0 or self.checks_only.isChecked())
         self.count_label.setText(f"{len(rows)} tracks")
+        self.count_label.setToolTip("")
+        if self._source_kind() in ("spotify", "apple"):
+            no_bpm = sum(1 for r in rows if not r.bpm)
+            if no_bpm:
+                self.count_label.setText(f"{len(rows)} tracks · {no_bpm} without BPM")
+                self.count_label.setToolTip("Add the audio file (Import folder) or type the BPM in the detail "
+                                            "panel to give these tracks a BPM.")
         self.header.show_view(self._view_kind_label(self.view), self._view_name(self.view), len(rows))
         empty_list = self.view.kind == "list" and not rows and not self.search.text()
         self.stack.setCurrentWidget(self.drop_zone if empty_list else self.table)
@@ -294,7 +303,8 @@ class MainWindow(QMainWindow):
             kind = next((l.kind for l in LS.all_lists(self.conn) if l.id == view.id), "playlist")
             return {"playlist": "Playlist", "mix": "Mix", "folder": "Folder"}[kind]
         if view.kind == "source":
-            return "Imported folder"
+            return {"spotify": "Spotify playlist", "apple": "Apple Music playlist"}.get(
+                self._source_kind() or "", "Imported folder")
         return "Library"
 
     def _dropped_on_view(self, ids: list[int]) -> None:
@@ -309,8 +319,10 @@ class MainWindow(QMainWindow):
                 self.sidebar.select(lib.ALL)
         self.select_track(track_id)
 
-    def _later(self, what: str, milestone: int) -> None:
-        QMessageBox.information(self, "BPM Monster", f"{what} arrives in Milestone {milestone}.")
+    def _source_kind(self) -> str | None:
+        if self.view.kind != "source":
+            return None
+        return next((s.kind for s in LS.all_sources(self.conn) if s.id == self.view.id), None)
 
     def _tool(self, text: str, slot) -> QPushButton:
         b = QPushButton(text)
@@ -403,7 +415,7 @@ class MainWindow(QMainWindow):
         if self.runner and self.runner.is_running():
             QMessageBox.information(self, "BPM Monster", "Another job is still running.")
             return
-        for b in (self.act_import, self.act_lookup, self.act_analyze):
+        for b in self._job_buttons():
             b.setEnabled(False)
         self.progress.show()
         self.status_label.setText(label)
@@ -417,13 +429,89 @@ class MainWindow(QMainWindow):
     def _job_done(self, msg: str, ok: bool) -> None:
         self.progress.hide()
         self.sidebar.reload()
-        for b in (self.act_import, self.act_lookup, self.act_analyze):
+        for b in self._job_buttons():
             b.setEnabled(True)
         self.refresh()
         if ok:
             self.statusBar().showMessage(msg, 15000)
         else:
             QMessageBox.warning(self, "BPM Monster", f"The job stopped: {msg}")
+
+    def _job_buttons(self):
+        return (self.act_import, self.act_lookup, self.act_analyze, self.act_spotify, self.act_apple)
+
+    def _busy(self) -> bool:
+        if self.runner and self.runner.is_running():
+            QMessageBox.information(self, "BPM Monster", "Another job is still running.")
+            return True
+        return False
+
+    # --- streaming imports ---------------------------------------------------
+    def import_apple(self) -> None:
+        from bpmmonster.importers.apple import parse_library
+        from bpmmonster.ui.import_dialogs import PlaylistPicker
+        if self._busy():
+            return
+        xml, _ = QFileDialog.getOpenFileName(self, "Choose your Apple Music / iTunes library XML",
+                                             str(Path.home()), "Library XML (*.xml)")
+        if not xml:
+            return
+        try:
+            library = parse_library(xml)
+        except Exception as exc:  # noqa: BLE001 - not a library file
+            QMessageBox.warning(self, "BPM Monster", f"Could not read that file: {exc}")
+            return
+        done = {s.location.rsplit("#", 1)[-1] for s in LS.all_sources(self.conn) if s.kind == "apple"}
+        items = []
+        for p in library.playlists:
+            n = len(p.track_ids)
+            label = f"{p.name} · {n} track{'s' if n != 1 else ''}" + (" · imported" if p.persistent_id in done else "")
+            items.append((p.persistent_id, label, p.persistent_id in done))
+        picker = PlaylistPicker(items, "Choose Apple Music playlists", self)
+        if picker.exec() and picker.selected_ids():
+            self._run(apple_job(xml, picker.selected_ids()), "Importing Apple Music playlists…")
+
+    def import_spotify(self) -> None:
+        from bpmmonster.ui.import_dialogs import SpotifyConnectDialog
+        if self._busy():
+            return
+        if not settings.spotify_client_id() or not settings.spotify_tokens():
+            if not SpotifyConnectDialog(self.db_path, self).exec():
+                return
+        found: list = []
+        self._run(spotify_playlists_job(found), "Fetching your Spotify playlists…",
+                  on_done=lambda msg, ok: self._spotify_fetched(found, msg, ok))
+
+    def _spotify_fetched(self, found: list, msg: str, ok: bool) -> None:
+        from bpmmonster.ui.import_dialogs import PlaylistPicker
+        if not ok:
+            self._job_done(msg, ok)
+            return
+        self.progress.hide()
+        for b in self._job_buttons():
+            b.setEnabled(True)
+        self.status_label.setText("")
+        done = {s.location.removeprefix("playlist:") for s in LS.all_sources(self.conn) if s.kind == "spotify"}
+        items = [(p.id, f"{p.name} · {p.owner} · {p.total} tracks" + (" · imported" if p.id in done else ""),
+                  p.id in done) for p in found]
+        picker = PlaylistPicker(items, "Choose Spotify playlists", self)
+        if picker.exec() and picker.selected_ids():
+            self._run(spotify_job(picker.selected_ids(), {p.id: p for p in found}),
+                      "Importing Spotify playlists…")
+
+    def resync_source(self, source_id: int) -> None:
+        src = next((s for s in LS.all_sources(self.conn) if s.id == source_id), None)
+        if src is None or self._busy():
+            return
+        if src.kind == "spotify":
+            self._run(spotify_job([src.location.removeprefix("playlist:")], skip_unchanged=True),
+                      f"Re-syncing {src.name}…")
+        elif src.kind == "apple":
+            xml, _, pid = src.location.rpartition("#")
+            if not Path(xml).exists():
+                QMessageBox.warning(self, "BPM Monster", f"The library XML is gone: {xml}")
+                return
+            self._run(apple_job(xml, [pid]), f"Re-importing {src.name}…")
 
     def import_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Choose a music folder")
