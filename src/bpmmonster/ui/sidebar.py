@@ -92,8 +92,8 @@ class _ItemDelegate(QStyledItemDelegate):
         title = fm.elidedText(index.data(TITLE_ROLE) or "", Qt.ElideRight, int(r.right() - tx - 6))
         painter.drawText(QRectF(tx, r.y() + 7, r.right() - tx, r.height() / 2 - 5),
                          Qt.AlignLeft | Qt.AlignVCenter, title)
-        f2 = QFont(option.font)
-        f2.setPointSizeF(max(7.5, option.font.pointSizeF() - 1.5))
+        from bpmmonster.ui.theme import smaller_font
+        f2 = smaller_font(option.font)
         painter.setFont(f2)
         painter.setPen(QColor(p.muted))
         sub = painter.fontMetrics().elidedText(index.data(SUB_ROLE) or "", Qt.ElideRight, int(r.right() - tx - 6))

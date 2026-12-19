@@ -124,6 +124,25 @@ def stylesheet(p: Palette) -> str:
 PREFERRED_FONTS = ("Expressway",)
 
 
+NARROW_FONT_BUMP = 2  # px added to every font size when a preferred (narrow) font is used
+
+
+def scale_font_sizes(css: str, bump: int) -> str:
+    import re
+    return re.sub(r"font-size:\s*(\d+)px", lambda m: f"font-size: {int(m.group(1)) + bump}px", css)
+
+
+def smaller_font(font, by_px: int = 2):
+    """A copy of `font` a little smaller. Stylesheet fonts are set in px (pointSize is then -1)."""
+    from PySide6.QtGui import QFont
+    f = QFont(font)
+    if font.pixelSize() > 0:
+        f.setPixelSize(max(10, font.pixelSize() - by_px))
+    else:
+        f.setPointSizeF(max(7.5, font.pointSizeF() - by_px * 0.75))
+    return f
+
+
 def pick_font_family(available: list[str]) -> str | None:
     lower = {f.lower(): f for f in available}
     for want in PREFERRED_FONTS:
@@ -140,11 +159,13 @@ def apply(app: QApplication) -> Palette:
     p = current()
     app.setStyle("Fusion")  # consistent base on Windows and macOS; the stylesheet does the rest
     family = pick_font_family(QFontDatabase.families())
+    css = stylesheet(p)
     if family:
         f = app.font()
         f.setFamily(family)
         app.setFont(f)
-    app.setStyleSheet(stylesheet(p))
+        css = scale_font_sizes(css, NARROW_FONT_BUMP)  # narrow fonts read small at the same px
+    app.setStyleSheet(css)
     return p
 
 
@@ -177,8 +198,7 @@ class PillDelegate(QStyledItemDelegate):
             painter.drawText(QRectF(x, option.rect.y(), option.rect.width() - 12, option.rect.height()),
                              Qt.AlignVCenter | Qt.AlignLeft, text)
             x += painter.fontMetrics().horizontalAdvance(text) + 6
-        font = QFont(option.font)
-        font.setPointSizeF(max(7.5, option.font.pointSizeF() - 1.5))
+        font = smaller_font(option.font)
         painter.setFont(font)
         fm = painter.fontMetrics()
         for label, kind in pills:
