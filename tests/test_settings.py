@@ -23,3 +23,18 @@ def test_other_settings_are_kept(tmp_path, monkeypatch):
     settings.save({"other": 1})
     settings.set_getsongbpm_key("k")
     assert settings.load() == {"other": 1, "getsongbpm_api_key": "k"}
+
+
+def test_weights_and_stretch_mode(tmp_path, monkeypatch):
+    from bpmmonster import settings
+    from bpmmonster.harmony.scoring import Weights
+    monkeypatch.setenv(settings.ENV_SETTINGS, str(tmp_path / "s.json"))
+    assert settings.weights() == Weights()
+    assert settings.stretch_mode() == "pitch"
+    settings.set_weights(Weights(key=50, bpm=30, energy=10, tags=10))
+    settings.set_stretch_mode("keylock")
+    assert settings.weights().key == 50
+    assert settings.stretch_mode() == "keylock"
+    import pytest
+    with pytest.raises(ValueError):
+        settings.set_stretch_mode("warp")

@@ -136,3 +136,13 @@ def set_track_field(conn: sqlite3.Connection, track_id: int, column: str, value)
     if column not in EDITABLE_TRACK_FIELDS:
         raise ValueError(f"{column!r} can't be edited")
     conn.execute(f"UPDATE tracks SET {column} = ? WHERE id = ?", (value, track_id))
+
+
+def get_tags(conn: sqlite3.Connection, track_id: int) -> list[str]:
+    return [r[0] for r in conn.execute("SELECT tag FROM track_tags WHERE track_id = ? ORDER BY tag", (track_id,))]
+
+
+def set_tags(conn: sqlite3.Connection, track_id: int, tags) -> None:
+    clean = sorted({t.strip().lower() for t in tags if t and t.strip()})
+    conn.execute("DELETE FROM track_tags WHERE track_id = ?", (track_id,))
+    conn.executemany("INSERT INTO track_tags (track_id, tag) VALUES (?, ?)", [(track_id, t) for t in clean])

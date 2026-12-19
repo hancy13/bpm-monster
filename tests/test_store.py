@@ -86,3 +86,12 @@ def test_delete_candidate_and_set_field(tmp_path):
     assert (row["time_signature"], row["genre"]) == ("3/4", None)
     with pytest.raises(ValueError):
         T.set_track_field(conn, tid, "path", "x")
+
+
+def test_tags(tmp_path):
+    conn = connect(tmp_path / "lib.sqlite")
+    tid, _ = T.upsert_file_track(conn, FakeInfo(str(tmp_path / "a.wav"), "h1"))
+    T.set_tags(conn, tid, ["Latin", " peak ", "latin", ""])
+    assert T.get_tags(conn, tid) == ["latin", "peak"]
+    T.set_tags(conn, tid, [])
+    assert T.get_tags(conn, tid) == []

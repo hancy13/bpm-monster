@@ -76,7 +76,12 @@ CREATE TABLE IF NOT EXISTS sources (
   name TEXT NOT NULL,
   UNIQUE (kind, location)
 );
-PRAGMA user_version = 3;
+CREATE TABLE IF NOT EXISTS track_tags (
+  track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  tag TEXT NOT NULL,
+  PRIMARY KEY (track_id, tag)
+);
+PRAGMA user_version = 4;
 """
 
 

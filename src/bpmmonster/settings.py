@@ -39,3 +39,32 @@ def set_getsongbpm_key(key: str) -> None:
     data = load()
     data["getsongbpm_api_key"] = key.strip()
     save(data)
+
+
+STRETCH_MODES = ("pitch", "keylock")
+
+
+def weights():
+    from bpmmonster.harmony.scoring import Weights
+    w = load().get("score_weights") or {}
+    d = Weights()
+    return Weights(**{k: float(w.get(k, getattr(d, k))) for k in ("key", "bpm", "energy", "tags")})
+
+
+def set_weights(w) -> None:
+    data = load()
+    data["score_weights"] = {"key": w.key, "bpm": w.bpm, "energy": w.energy, "tags": w.tags}
+    save(data)
+
+
+def stretch_mode() -> str:
+    m = load().get("stretch_mode", "pitch")
+    return m if m in STRETCH_MODES else "pitch"
+
+
+def set_stretch_mode(mode: str) -> None:
+    if mode not in STRETCH_MODES:
+        raise ValueError(f"stretch mode must be one of {STRETCH_MODES}")
+    data = load()
+    data["stretch_mode"] = mode
+    save(data)
