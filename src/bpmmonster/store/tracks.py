@@ -1,0 +1,125 @@
+"""Queries for tracks, candidates and resolved values. Callers own transactions."""
+from __future__ import annotations
+
+import os
+import sqlite3
+from pathlib import Path
+from typing import Protocol
+
+from bpmmonster.model.values import Candidate, Resolved
+
+
+class FileInfoLike(Protocol):
+    path: str
+    file_hash: str
+    title: str
+    artist: str
+    duration: float | None
+    genre: str | None
+
+
+def upsert_file_track(conn: sqlite3.Connection, info: FileInfoLike) -> tuple[int, str]:
+    """Return (track_id, 'added' | 'updated' | 'relinked')."""
+    row = conn.execute("SELECT id FROM tracks WHERE path = ?", (info.path,)).fetchone()
+    if row:
+        conn.execute(
+            "UPDATE tracks SET file_hash = ?, duration = ?, genre = COALESCE(genre, ?), "
+            "status = CASE WHEN status = 'missing' THEN 'ok' ELSE status END WHERE id = ?",
+            (info.file_hash, info.duration, info.genre, row["id"]),
+        )
+        return row["id"], "updated"
+    for cand in conn.execute("SELECT id, path FROM tracks WHERE file_hash = ?", (info.file_hash,)):
+        if cand["path"] and not os.path.exists(cand["path"]):
+            conn.execute(
+                "UPDATE tracks SET path = ?, status = 'ok', status_reason = NULL WHERE id = ?",
+                (info.path, cand["id"]),
+            )
+            return cand["id"], "relinked"
+    cur = conn.execute(
+        "INSERT INTO tracks (title, artist, duration, path, file_hash, genre) VALUES (?, ?, ?, ?, ?, ?)",
+        (info.title, info.artist, info.duration, info.path, info.file_hash, info.genre),
+    )
+    return cur.lastrowid, "added"
+
+
+def get_track(conn: sqlite3.Connection, track_id: int) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
+
+
+def get_track_by_path(conn: sqlite3.Connection, path: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM tracks WHERE path = ?", (path,)).fetchone()
+
+
+def list_tracks(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute("SELECT * FROM tracks ORDER BY artist, title").fetchall()
+
+
+def set_candidate(conn: sqlite3.Connection, track_id: int, c: Candidate) -> None:
+    conn.execute(
+        "INSERT INTO candidates (track_id, field, source, value, confidence) VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT(track_id, field, source) DO UPDATE SET value = excluded.value, "
+        "confidence = excluded.confidence, created_at = datetime('now')",
+        (track_id, c.field, c.source, c.value, c.confidence),
+    )
+
+
+def get_candidates(conn: sqlite3.Connection, track_id: int, field: str | None = None) -> list[Candidate]:
+    sql = "SELECT field, value, source, confidence FROM candidates WHERE track_id = ?"
+    args: tuple = (track_id,)
+    if field:
+        sql += " AND field = ?"
+        args += (field,)
+    sql += " ORDER BY field, source"
+    return [Candidate(r["field"], r["value"], r["source"], r["confidence"]) for r in conn.execute(sql, args)]
+
+
+def set_resolved(conn: sqlite3.Connection, track_id: int, field: str, r: Resolved) -> None:
+    conn.execute(
+        "INSERT INTO resolved (track_id, field, value, confidence, flags) VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT(track_id, field) DO UPDATE SET value = excluded.value, "
+        "confidence = excluded.confidence, flags = excluded.flags",
+        (track_id, field, r.value, r.confidence, ",".join(r.flags)),
+    )
+
+
+def get_resolved(conn: sqlite3.Connection, track_id: int) -> dict[str, Resolved]:
+    rows = conn.execute("SELECT field, value, confidence, flags FROM resolved WHERE track_id = ?", (track_id,))
+    return {
+        r["field"]: Resolved(r["value"], r["confidence"], tuple(f for f in r["flags"].split(",") if f))
+        for r in rows
+    }
+
+
+def tracks_needing_analysis(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT id, path, file_hash FROM tracks WHERE path IS NOT NULL AND status != 'missing' "
+        "AND (analyzed_hash IS NULL OR analyzed_hash != file_hash) ORDER BY id"
+    ).fetchall()
+
+
+def mark_analyzed(conn: sqlite3.Connection, track_id: int, file_hash: str, energy_raw: float | None) -> None:
+    conn.execute(
+        "UPDATE tracks SET analyzed_hash = ?, energy_raw = ? WHERE id = ?",
+        (file_hash, energy_raw, track_id),
+    )
+
+
+def set_status(conn: sqlite3.Connection, track_id: int, status: str, reason: str | None) -> None:
+    conn.execute("UPDATE tracks SET status = ?, status_reason = ? WHERE id = ?", (status, reason, track_id))
+
+
+def all_energy_raw(conn: sqlite3.Connection) -> dict[int, float]:
+    rows = conn.execute("SELECT id, energy_raw FROM tracks WHERE energy_raw IS NOT NULL")
+    return {r["id"]: r["energy_raw"] for r in rows}
+
+
+def mark_missing(conn: sqlite3.Connection, root: str) -> int:
+    """Mark tracks under `root` whose file no longer exists. Returns how many."""
+    root_res = str(Path(root).resolve())
+    count = 0
+    rows = conn.execute("SELECT id, path FROM tracks WHERE path IS NOT NULL AND status != 'missing'").fetchall()
+    for r in rows:
+        if r["path"].startswith(root_res) and not os.path.exists(r["path"]):
+            set_status(conn, r["id"], "missing", "file not found")
+            count += 1
+    return count
