@@ -44,6 +44,11 @@ class SettingsDialog(QDialog):
         (self.keylock if settings.stretch_mode() == "keylock" else self.pitch).setChecked(True)
         form.addRow("When a track is stretched", self.pitch)
         form.addRow("", self.keylock)
+        from PySide6.QtWidgets import QCheckBox
+        from bpmmonster import __version__
+        self.check_updates = QCheckBox("Check for new versions when the app starts")
+        self.check_updates.setChecked(settings.update_check_enabled())
+        form.addRow(f"Version {__version__}", self.check_updates)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
@@ -52,6 +57,7 @@ class SettingsDialog(QDialog):
         lay.addWidget(buttons)
 
     def save(self) -> None:
+        settings.set_update_check_enabled(self.check_updates.isChecked())
         if self.key_edit.text().strip():
             settings.set_getsongbpm_key(self.key_edit.text())
         if self.spotify_id.text().strip() != (settings.spotify_client_id() or ""):

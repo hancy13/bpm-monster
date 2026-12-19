@@ -198,6 +198,9 @@ class MainWindow(QMainWindow):
         cl.setContentsMargins(14, 14, 14, 14)
         cl.setSpacing(10)
         cl.addLayout(tools)
+        from bpmmonster.ui.update_banner import UpdateBanner
+        self.update_banner = UpdateBanner()
+        cl.addWidget(self.update_banner)
         cl.addWidget(self.header)
         cl.addLayout(search_row)
         cl.addWidget(vsplit, 1)
@@ -618,8 +621,9 @@ class MainWindow(QMainWindow):
                 self.next_card.show_track(self.detail.track_id)
 
     def about(self) -> None:
+        from bpmmonster import __version__
         QMessageBox.about(self, "About BPM Monster",
-                          "BPM Monster: BPM, key and energy for your DJ library, "
+                          f"BPM Monster {__version__}\n\nBPM, key and energy for your DJ library, "
                           f"with sources and confidence.\n\n{ATTRIBUTION}")
 
     def closeEvent(self, event) -> None:

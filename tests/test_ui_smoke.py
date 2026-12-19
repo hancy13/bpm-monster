@@ -149,3 +149,18 @@ def test_streaming_sources_show_in_sidebar(tmp_path, qtbot):
     picker.set_all(True)
     assert picker.selected_ids() == ["p1", "p2"]
     win.close()
+
+
+def test_update_banner(tmp_path, qtbot, monkeypatch):
+    from bpmmonster import settings, updates
+    monkeypatch.setenv(settings.ENV_SETTINGS, str(tmp_path / "s.json"))
+    db, a = make_db(tmp_path)
+    win = MainWindow(db)
+    qtbot.addWidget(win)
+    win.show()
+    assert win.update_banner.isHidden()
+    win.update_banner.show_release(updates.Release("9.0.0", "https://example.invalid/r", "notes"))
+    assert win.update_banner.isVisible() and "9.0.0" in win.update_banner.label.text()
+    win.update_banner._skip()
+    assert win.update_banner.isHidden() and settings.skipped_version() == "9.0.0"
+    win.close()

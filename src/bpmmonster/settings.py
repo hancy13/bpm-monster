@@ -94,3 +94,23 @@ def clear_spotify_tokens() -> None:
     data = load()
     data.pop("spotify_tokens", None)
     save(data)
+
+
+def update_check_enabled() -> bool:
+    return bool(load().get("check_for_updates", True))
+
+
+def set_update_check_enabled(on: bool) -> None:
+    data = load()
+    data["check_for_updates"] = bool(on)
+    save(data)
+
+
+def skipped_version() -> str | None:
+    return load().get("skipped_version") or None
+
+
+def set_skipped_version(v: str) -> None:
+    data = load()
+    data["skipped_version"] = v
+    save(data)

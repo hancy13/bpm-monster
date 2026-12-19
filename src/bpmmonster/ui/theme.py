@@ -93,6 +93,8 @@ def stylesheet(p: Palette) -> str:
     QWidget#panel {{ background: {p.surface}; border: 1px solid {p.border}; border-radius: 12px; }}
     QWidget#panel QLabel {{ background: transparent; }}
     QFrame#card {{ background: {p.page}; border: 1px solid {p.border}; border-radius: 12px; }}
+    QFrame#updateBanner {{ background: {p.pills['accent'][0]}; border-radius: 10px; }}
+    QFrame#updateBanner QLabel {{ color: {p.pills['accent'][1]}; background: transparent; }}
     QFrame#dropZone {{ border: 1.5px dashed {p.border_strong}; border-radius: 12px; background: transparent; }}
     QLabel#dropIcon {{ font-size: 22px; color: {p.muted}; }}
     QPushButton#checkPill {{ background: {p.pills['warn'][0]}; color: {p.pills['warn'][1]};
