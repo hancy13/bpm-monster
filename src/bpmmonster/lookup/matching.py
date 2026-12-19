@@ -8,6 +8,7 @@ from difflib import SequenceMatcher
 STRONG = 0.85  # applied automatically
 WEAK = 0.60    # kept as a suggestion the user accepts
 NO_ARTIST_CAP = 0.80  # without an artist we can't be sure enough to auto-apply
+TITLE_PLAUSIBLE = 0.75  # below this, titles must contain one another to be even a suggestion
 
 _TRACK_NO = re.compile(r"^\d{1,3}\s*[-.]?\s+")
 _BRACKETS = re.compile(r"\[[^\]]*\]")
@@ -49,8 +50,13 @@ def _similarity(a: str, b: str) -> float:
 
 
 def match_score(title: str, artist: str, hit_title: str, hit_artist: str) -> float:
-    t = _similarity(normalize_title(title), normalize_title(hit_title))
+    nt, nh = normalize_title(title), normalize_title(hit_title)
+    t = _similarity(nt, nh)
     if not normalize_artist(artist):
-        return min(t, NO_ARTIST_CAP)
-    a = _similarity(normalize_artist(artist), normalize_artist(hit_artist))
-    return 0.6 * t + 0.4 * a
+        score = min(t, NO_ARTIST_CAP)
+    else:
+        score = 0.6 * t + 0.4 * _similarity(normalize_artist(artist), normalize_artist(hit_artist))
+    # whole-word containment ("rope" must not match inside "property")
+    if t < TITLE_PLAUSIBLE and not (nt and nh and (f" {nt} " in f" {nh} " or f" {nh} " in f" {nt} ")):
+        score = min(score, WEAK - 0.01)
+    return score

@@ -44,3 +44,7 @@ def test_different_song_is_rejected():
 
 def test_missing_artist_never_auto_applies():
     assert match_score("Bruja", "", "Bruja", "Someone") < STRONG
+
+
+def test_same_artist_different_title_is_not_a_suggestion():
+    assert match_score("Rope", "Swans", "Your Property", "Swans") < WEAK
