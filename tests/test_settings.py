@@ -1,0 +1,25 @@
+from bpmmonster import settings
+
+
+def test_key_roundtrip_via_file(tmp_path, monkeypatch):
+    monkeypatch.setenv(settings.ENV_SETTINGS, str(tmp_path / "settings.json"))
+    monkeypatch.delenv(settings.ENV_KEY, raising=False)
+    assert settings.getsongbpm_key() is None
+    settings.set_getsongbpm_key("  abc123  ")
+    assert settings.getsongbpm_key() == "abc123"
+    assert (tmp_path / "settings.json").exists()
+
+
+def test_env_var_wins(tmp_path, monkeypatch):
+    monkeypatch.setenv(settings.ENV_SETTINGS, str(tmp_path / "settings.json"))
+    settings.set_getsongbpm_key("from-file")
+    monkeypatch.setenv(settings.ENV_KEY, "from-env")
+    assert settings.getsongbpm_key() == "from-env"
+
+
+def test_other_settings_are_kept(tmp_path, monkeypatch):
+    p = tmp_path / "settings.json"
+    monkeypatch.setenv(settings.ENV_SETTINGS, str(p))
+    settings.save({"other": 1})
+    settings.set_getsongbpm_key("k")
+    assert settings.load() == {"other": 1, "getsongbpm_api_key": "k"}

@@ -1,0 +1,6 @@
+{"search": [
+  {"id": "aaa111", "title": "Hung Up", "tempo": "125", "time_sig": "4/4", "key_of": "Dm", "open_key": "",
+   "artist": {"id": "m1", "name": "Madonna"}, "album": {"title": "Confessions on a Dance Floor", "year": "2005"}},
+  {"id": "bbb222", "title": "Hung Up (Tracy Young Remix)", "tempo": "128", "time_sig": "4/4", "key_of": "C♯m", "open_key": "",
+   "artist": {"id": "m1", "name": "Madonna"}, "album": {"title": "Hung Up", "year": "2005"}}
+]}
