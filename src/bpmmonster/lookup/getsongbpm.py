@@ -1,6 +1,7 @@
 """GetSongBPM API client: throttled, retried, transport injectable for tests."""
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -12,6 +13,25 @@ MIN_INTERVAL = 1.2  # seconds between requests (API allows ~3000/hour)
 MAX_RETRIES = 3
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 ATTRIBUTION = "BPM and key data from GetSongBPM: https://getsongbpm.com"
+
+
+_EXTRAS = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]")
+_DASH_TAIL = re.compile(r"\s+[-\u2013\u2014]\s+.*$")
+_FEAT_TAIL = re.compile(r"\s+(?:feat\.?|ft\.?|featuring)\s+.*$", re.IGNORECASE)
+_ARTIST_SPLIT = re.compile(r"\s*(?:,|&|\bx\b|\bfeat\.?|\bft\.?|\bfeaturing\b|\bwith\b)\s+", re.IGNORECASE)
+
+
+def search_title(title: str) -> str:
+    """'Way 2 Sexy (with Future) [edit]' / 'Song - X Remix' -> the bare song name GetSongBPM indexes."""
+    s = _EXTRAS.sub("", title)
+    s = _DASH_TAIL.sub("", s)
+    s = _FEAT_TAIL.sub("", s)
+    return " ".join(s.split()) or title.strip()
+
+
+def main_artist(artist: str) -> str:
+    """'Drake, Future, Young Thug' -> 'Drake'."""
+    return _ARTIST_SPLIT.split(artist.strip(), maxsplit=1)[0].strip() if artist else ""
 
 
 class LookupFailed(Exception):
@@ -42,15 +62,22 @@ class GetSongBPM:
         self._last = float("-inf")
 
     def search(self, title: str, artist: str) -> list[Hit]:
-        if artist:
-            params = {"type": "both", "lookup": f"song:{title} artist:{artist}"}
-        else:
-            params = {"type": "song", "lookup": title}
+        """Song + main artist first; if that finds nothing, the song name alone
+        (the matcher then checks the artist, so wrong artists don't auto-apply)."""
+        song, who = search_title(title), main_artist(artist)
+        if who:
+            hits = self._query({"type": "both", "lookup": f"song:{song} artist:{who}"})
+            if hits:
+                return hits
+        return self._query({"type": "song", "lookup": song})
+
+    def _query(self, params: dict) -> list[Hit]:
         data = self._get("/search/", params)
         items = data.get("search")
         if not isinstance(items, list):  # {"search": {"error": "no result"}}
             return []
-        return [self._hit(i) for i in items if isinstance(i, dict)]
+        return [self._hit(i) for i in items
+                if isinstance(i, dict) and i.get("title") is not None]
 
     @staticmethod
     def _hit(item: dict) -> Hit:

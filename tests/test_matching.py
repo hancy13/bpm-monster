@@ -48,3 +48,15 @@ def test_missing_artist_never_auto_applies():
 
 def test_same_artist_different_title_is_not_a_suggestion():
     assert match_score("Rope", "Swans", "Your Property", "Swans") < WEAK
+
+
+def test_remaster_and_radio_edit_tails_match_but_remix_does_not_auto_apply():
+    from bpmmonster.lookup.matching import STRONG
+    assert match_score("Hung Up - 2011 Remaster", "Madonna", "Hung Up", "Madonna") >= STRONG
+    assert match_score("Hung Up - Radio Edit", "Madonna", "Hung Up", "Madonna") >= STRONG
+    assert match_score("Make You Scream - Kamixlo Remix", "VTSS", "Make You Scream", "VTSS") < STRONG
+
+
+def test_same_title_by_another_artist_is_not_even_a_suggestion():
+    assert match_score("COLMILLO", "Tainy, J Balvin", "Colmillo", "Omar Rodriguez") < WEAK
+    assert match_score("Halo", "Beyoncé", "Halo", "Beyonce") >= 0.85

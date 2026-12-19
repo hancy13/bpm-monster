@@ -6,6 +6,8 @@ from dataclasses import dataclass
 
 RETRY_ERRORS_AFTER_DAYS = 1
 RETRY_NO_MATCH_AFTER_DAYS = 30
+# Misses from before the smarter search (cleaned titles, main artist) are retried right away.
+SEARCH_IMPROVED_AT = "2026-12-19 17:55:00"
 
 
 @dataclass(frozen=True)
@@ -46,9 +48,9 @@ def tracks_needing_lookup(conn: sqlite3.Connection, source: str) -> list[sqlite3
         "LEFT JOIN lookups l ON l.track_id = t.id AND l.source = ? "
         "WHERE t.title != '' AND (l.track_id IS NULL "
         "  OR (l.status = 'error' AND l.fetched_at < datetime('now', ?)) "
-        "  OR (l.status = 'no_match' AND l.fetched_at < datetime('now', ?))) "
+        "  OR (l.status = 'no_match' AND (l.fetched_at < datetime('now', ?) OR l.fetched_at < ?))) "
         "ORDER BY t.id",
-        (source, f"-{RETRY_ERRORS_AFTER_DAYS} days", f"-{RETRY_NO_MATCH_AFTER_DAYS} days"),
+        (source, f"-{RETRY_ERRORS_AFTER_DAYS} days", f"-{RETRY_NO_MATCH_AFTER_DAYS} days", SEARCH_IMPROVED_AT),
     ).fetchall()
 
 

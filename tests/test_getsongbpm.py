@@ -102,3 +102,30 @@ def test_throttles_between_requests():
     api.search("a", "b")
     api.search("c", "d")
     assert clock.sleeps and clock.sleeps[-1] == pytest.approx(api.min_interval)
+
+
+def test_search_cleans_spotify_titles_and_uses_main_artist():
+    from bpmmonster.lookup.getsongbpm import main_artist, search_title
+    assert search_title("Way 2 Sexy (with Future & Young Thug)") == "Way 2 Sexy"
+    assert search_title("g-town euphoria (luna) [edit]") == "g-town euphoria"
+    assert search_title("Make You Scream - Isabella Lovestory & Kamixlo Remix") == "Make You Scream"
+    assert search_title("Song feat. Someone") == "Song"
+    assert search_title("(Untitled)") == "(Untitled)"
+    assert main_artist("Drake, Future, Young Thug") == "Drake"
+    assert main_artist("Jowell & Randy") == "Jowell"
+    assert main_artist("Tainy") == "Tainy"
+
+
+def test_search_falls_back_to_song_only_when_both_finds_nothing():
+    seen = []
+
+    def handler(request):
+        seen.append(dict(request.url.params))
+        if request.url.params["type"] == "both":
+            return httpx.Response(200, json={"search": {"error": "no result"}})
+        return httpx.Response(200, json=FIXTURE)
+
+    api, _ = make(handler)
+    hits = api.search("Hung Up (Radio Edit)", "Madonna, Someone")
+    assert [p["lookup"] for p in seen] == ["song:Hung Up artist:Madonna", "Hung Up"]
+    assert hits
