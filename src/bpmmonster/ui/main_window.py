@@ -80,6 +80,8 @@ class MainWindow(QMainWindow):
         self.db_path = Path(db_path)
         self.conn = connect(self.db_path)
         self.runner: JobRunner | None = None
+        self._job_active = False
+        self._old_runners: list[JobRunner] = []
         self._mix_notes: dict[int, str] = {}
         self.setWindowTitle("BPM Monster")
 
@@ -415,9 +417,13 @@ class MainWindow(QMainWindow):
 
     # --- jobs -------------------------------------------------------------
     def _run(self, job, label: str, on_done=None, live: bool = False) -> None:
-        if self.runner and self.runner.is_running():
-            QMessageBox.information(self, "BPM Monster", "Another job is still running.")
+        if self._busy():
             return
+        self._job_active = True
+        # a finished job's thread may still be winding down: keep it alive until it has
+        if self.runner is not None and self.runner.is_running():
+            self._old_runners.append(self.runner)
+        self._old_runners = [r for r in self._old_runners if r.is_running()]
         for b in self._job_buttons():
             b.setEnabled(False)
         self.progress.show()
@@ -427,8 +433,11 @@ class MainWindow(QMainWindow):
         if live:  # show each result in the table as soon as it's saved
             self.runner.progress.connect(lambda _msg: self.refresh())
         done = on_done or (lambda msg, ok: self._job_done(msg, ok))
-        self.runner.finished.connect(lambda msg: done(msg, True))
-        self.runner.failed.connect(lambda msg: done(msg, False))
+        def finish(msg: str, ok: bool) -> None:
+            self._job_active = False  # cleared before `done`, so it can start the next step
+            done(msg, ok)
+        self.runner.finished.connect(lambda msg: finish(msg, True))
+        self.runner.failed.connect(lambda msg: finish(msg, False))
         self.runner.start()
 
     def _job_done(self, msg: str, ok: bool) -> None:
@@ -446,7 +455,7 @@ class MainWindow(QMainWindow):
         return (self.act_import, self.act_lookup, self.act_analyze, self.act_spotify, self.act_apple)
 
     def _busy(self) -> bool:
-        if self.runner and self.runner.is_running():
+        if self._job_active:
             QMessageBox.information(self, "BPM Monster", "Another job is still running.")
             return True
         return False

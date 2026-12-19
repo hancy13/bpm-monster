@@ -164,3 +164,28 @@ def test_update_banner(tmp_path, qtbot, monkeypatch):
     win.update_banner._skip()
     assert win.update_banner.isHidden() and settings.skipped_version() == "9.0.0"
     win.close()
+
+
+def test_chained_jobs_start_without_busy_popup(tmp_path, qtbot, monkeypatch):
+    """A step that starts the next step from its done-handler must not hit 'Another job is still running'."""
+    from PySide6.QtWidgets import QMessageBox
+    popups = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: popups.append(a))
+    db, a = make_db(tmp_path)
+    win = MainWindow(db)
+    qtbot.addWidget(win)
+    ran = []
+
+    def second_done(msg, ok):
+        ran.append(msg)
+        win._job_done(msg, ok)
+
+    def first_done(msg, ok):
+        win._job_done(msg, ok)
+        win._run(lambda conn, p: "two", "step 2", on_done=second_done)
+
+    win._run(lambda conn, p: "one", "step 1", on_done=first_done)
+    qtbot.waitUntil(lambda: ran == ["two"], timeout=5000)
+    assert popups == []
+    assert not win._busy()
+    win.close()
