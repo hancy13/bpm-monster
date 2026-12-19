@@ -14,70 +14,41 @@ Runs on **Windows 10/11** and **macOS 12 Monterey or newer** (Intel or Apple Sil
 
 ## Download and install
 
-You need **Python 3.13**. Not 3.14: some audio libraries don't support it yet.
+**1. Install Python 3.13** (one time) from [python.org/downloads](https://www.python.org/downloads/). Pick the latest **3.13.x** (not 3.14).
+- Windows: on the first screen tick **"Add python.exe to PATH"**.
+- Mac: afterwards, open `Applications/Python 3.13` and double-click **Install Certificates.command**.
 
-### Windows
+**2. Download BPM Monster:** on this page click the green **Code** button → **Download ZIP**, and unzip it somewhere you'll keep it (e.g. Documents).
 
-1. **Install Python 3.13** from [python.org/downloads](https://www.python.org/downloads/). Pick the latest **3.13.x** "Windows installer (64-bit)". On the first screen, tick **"Add python.exe to PATH"**.
-2. **Download BPM Monster:** on this GitHub page click **Code → Download ZIP**, then unzip it somewhere permanent, e.g. `Documents\bpm-monster`.
-   (If you use Git instead: `git clone https://github.com/hancy13/bpm-monster.git`)
-3. **Open PowerShell in that folder.** In File Explorer, open the folder, click the address bar, type `powershell` and press Enter.
-4. **Install** (one time; it downloads about 300 MB, so it takes a few minutes):
-   ```powershell
-   py -3.13 -m venv .venv
-   ```
-   ```powershell
-   .venv\Scripts\python.exe -m pip install -e .
-   ```
-5. **Start it:**
-   ```powershell
-   .venv\Scripts\python.exe -m bpmmonster ui
-   ```
-6. **Desktop icon (optional):** right-click the desktop → **New → Shortcut**, and for the location paste the full path to `.venv\Scripts\bpmmonster-ui.exe` inside the folder, for example
-   `C:\Users\YOU\Documents\bpm-monster\.venv\Scripts\bpmmonster-ui.exe`.
-   Name it **BPM Monster**. It opens without a console window. You can also right-click it and choose **Pin to taskbar**.
+**3. Double-click the installer** in that folder:
+- Windows: **`install.bat`**
+- Mac: **`install.command`**. The first time, macOS may block it: right-click it → **Open** → **Open**.
 
-### macOS
+It sets everything up (a few minutes the first time), puts a **BPM Monster** icon on your desktop, and opens the app. From then on, just use the desktop icon.
 
-1. **Install Python 3.13** from [python.org/downloads](https://www.python.org/downloads/). Pick the latest **3.13.x** "macOS 64-bit universal2 installer" and run it. Afterwards, in the `Applications/Python 3.13` folder, double-click **Install Certificates.command** (needed for the online lookup).
-2. **Download BPM Monster:** on this GitHub page click **Code → Download ZIP**. It unzips into Downloads; move the folder to your home folder and rename it `bpm-monster`.
-3. **Open Terminal** (Applications → Utilities → Terminal) and go into the folder:
-   ```bash
-   cd ~/bpm-monster
-   ```
-4. **Install** (one time, a few minutes):
-   ```bash
-   python3.13 -m venv .venv
-   ```
-   ```bash
-   .venv/bin/python -m pip install -e .
-   ```
-5. **Start it:**
-   ```bash
-   .venv/bin/python -m bpmmonster ui
-   ```
-6. **Double-click launcher (optional):** this creates **BPM Monster.command** on your Desktop:
-   ```bash
-   printf '#!/bin/bash\ncd ~/bpm-monster && .venv/bin/bpmmonster-ui\n' > ~/Desktop/BPM\ Monster.command && chmod +x ~/Desktop/BPM\ Monster.command
-   ```
-   Double-click it to start the app. The first time, macOS may block it: right-click it → **Open** → **Open**. You can drag it into the Dock.
+## Updating
 
----
+When there's a new version, the app shows a blue bar at the top: **"BPM Monster x.y is available"**, with **What's new** to read the changes.
 
-## Update to a new version
+To update, close BPM Monster and double-click **`update.bat`** (Windows) or **`update.command`** (Mac) in the app folder. It downloads the new version and installs it. Your library, playlists and settings are kept.
 
-Your library, playlists and settings are stored outside the app folder (see [Where your data lives](#where-your-data-lives)), so updating never touches them.
+You can turn the update check off under **⋯ → Settings**. It only reads the public release page on GitHub and sends nothing about you.
 
-1. **Close BPM Monster.**
-2. **Get the new code:**
-   - **ZIP download:** download the ZIP again and copy its contents **over** your existing folder, replacing files. Keep the `.venv` folder that's already there.
-   - **Git:** in the folder, run `git pull`.
-3. **Re-run the install step** (it only fetches what changed):
-   - Windows: `.venv\Scripts\python.exe -m pip install -e .`
-   - macOS: `.venv/bin/python -m pip install -e .`
-4. Start the app as usual. Your desktop icon keeps working.
+<details>
+<summary>Manual install (if the installer doesn't work)</summary>
 
-If something breaks after an update, delete the `.venv` folder and do install step 4 again from scratch.
+In a terminal inside the app folder:
+
+```powershell
+py -3.13 -m venv .venv
+.venv\Scripts\python.exe -m pip install -e .
+.venv\Scripts\python.exe -m bpmmonster ui
+```
+
+On a Mac use `python3.13 -m venv .venv`, then `.venv/bin/python -m pip install -e .` and `.venv/bin/python -m bpmmonster ui`.
+To update manually, replace the files with a new download (keep `.venv`) and run the `pip install -e .` line again.
+If something breaks after an update, delete the `.venv` folder and run the installer again.
+</details>
 
 ---
 
