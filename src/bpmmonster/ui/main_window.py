@@ -243,8 +243,8 @@ class MainWindow(QMainWindow):
         self._set_widths()
 
     def _set_widths(self) -> None:
-        width = {"#": 36, "": 34, "Title": 250, "Artist": 180, "Album": 190, "BPM": 90, "Key": 60,
-                 "Heard key": 80, "Energy": 64, "Tags": 120}
+        width = {"#": 36, "": 34, "Title": 230, "Artist": 160, "Album": 160, "BPM": 84, "Key": 56,
+                 "Heard key": 80, "Energy": 64, "Tags": 100}  # Check takes the rest
         for i, name in enumerate(self.model.columns()):
             if name in width:
                 self.table.setColumnWidth(i, width[name])

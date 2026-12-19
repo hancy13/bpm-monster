@@ -36,7 +36,9 @@ def run(db_path: Path) -> int:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     backup_db(db_path)
     win = MainWindow(db_path)
-    win.resize(1320, 800)
+    # wide enough for every column incl. Check, but never bigger than the screen
+    avail = app.primaryScreen().availableGeometry()
+    win.resize(min(1560, avail.width() - 40), min(880, avail.height() - 60))
     win.show()
     win.backfill_albums_if_needed()
     win.update_banner.check()  # background; silent when offline or up to date
