@@ -411,7 +411,7 @@ class MainWindow(QMainWindow):
         self.refresh(keep_id=track_id)
 
     # --- jobs -------------------------------------------------------------
-    def _run(self, job, label: str, on_done=None) -> None:
+    def _run(self, job, label: str, on_done=None, live: bool = False) -> None:
         if self.runner and self.runner.is_running():
             QMessageBox.information(self, "BPM Monster", "Another job is still running.")
             return
@@ -421,6 +421,8 @@ class MainWindow(QMainWindow):
         self.status_label.setText(label)
         self.runner = JobRunner(self.db_path, job)
         self.runner.progress.connect(self.status_label.setText)
+        if live:  # show each result in the table as soon as it's saved
+            self.runner.progress.connect(lambda _msg: self.refresh())
         done = on_done or (lambda msg, ok: self._job_done(msg, ok))
         self.runner.finished.connect(lambda msg: done(msg, True))
         self.runner.failed.connect(lambda msg: done(msg, False))
@@ -469,7 +471,8 @@ class MainWindow(QMainWindow):
             items.append((p.persistent_id, label, p.persistent_id in done))
         picker = PlaylistPicker(items, "Choose Apple Music playlists", self)
         if picker.exec() and picker.selected_ids():
-            self._run(apple_job(xml, picker.selected_ids()), "Importing Apple Music playlists…")
+            self._run(apple_job(xml, picker.selected_ids()), "Step 1: importing Apple Music playlists…",
+                      on_done=lambda msg, ok: self._after_import(msg, ok, analyse=True))
 
     def import_spotify(self) -> None:
         from bpmmonster.ui.import_dialogs import SpotifyConnectDialog
@@ -497,7 +500,8 @@ class MainWindow(QMainWindow):
         picker = PlaylistPicker(items, "Choose Spotify playlists", self)
         if picker.exec() and picker.selected_ids():
             self._run(spotify_job(picker.selected_ids(), {p.id: p for p in found}),
-                      "Importing Spotify playlists…")
+                      "Step 1: importing Spotify playlists…",
+                      on_done=lambda msg, ok: self._after_import(msg, ok, analyse=False))
 
     def resync_source(self, source_id: int) -> None:
         src = next((s for s in LS.all_sources(self.conn) if s.id == source_id), None)
@@ -505,13 +509,36 @@ class MainWindow(QMainWindow):
             return
         if src.kind == "spotify":
             self._run(spotify_job([src.location.removeprefix("playlist:")], skip_unchanged=True),
-                      f"Re-syncing {src.name}…")
+                      f"Re-syncing {src.name}…",
+                      on_done=lambda msg, ok: self._after_import(msg, ok, analyse=False))
         elif src.kind == "apple":
             xml, _, pid = src.location.rpartition("#")
             if not Path(xml).exists():
                 QMessageBox.warning(self, "BPM Monster", f"The library XML is gone: {xml}")
                 return
-            self._run(apple_job(xml, [pid]), f"Re-importing {src.name}…")
+            self._run(apple_job(xml, [pid]), f"Re-importing {src.name}…",
+                      on_done=lambda msg, ok: self._after_import(msg, ok, analyse=True))
+
+    def _after_import(self, msg: str, ok: bool, analyse: bool) -> None:
+        """Imports run in separate steps: import (playlist shows up), then analyse new files,
+        then look up BPMs online one track at a time with the table updating live."""
+        self._job_done(msg, ok)
+        if not ok:
+            return
+        if analyse:
+            self._run(analyze_job(), "Step 2: analysing new audio files…",
+                      on_done=lambda m, k: self._after_analyse(m, k), live=True)
+        else:
+            self._after_analyse("", True)
+
+    def _after_analyse(self, msg: str, ok: bool) -> None:
+        if msg:
+            self._job_done(msg, ok)
+        if not ok:
+            return
+        key = settings.getsongbpm_key()
+        if key:
+            self._run(lookup_job(GetSongBPM(key)), "Looking up BPMs online, one track at a time…", live=True)
 
     def import_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Choose a music folder")
@@ -528,7 +555,7 @@ class MainWindow(QMainWindow):
             key = settings.getsongbpm_key()
             if not key:
                 return
-        self._run(lookup_job(GetSongBPM(key)), "Looking up tracks online…")
+        self._run(lookup_job(GetSongBPM(key)), "Looking up BPMs online, one track at a time…", live=True)
 
     # --- mixes ------------------------------------------------------------
     def build_mix_order(self) -> None:

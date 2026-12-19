@@ -73,16 +73,6 @@ def mix_job(list_id: int, s, budget_s: float = 2.0, seed: int = 0) -> Job:
     return run
 
 
-def _lookup_if_key(conn: sqlite3.Connection, progress: Progress) -> None:
-    from bpmmonster import settings
-    key = settings.getsongbpm_key()
-    if not key:
-        return  # no key: skip quietly
-    from bpmmonster.lookup.getsongbpm import GetSongBPM
-    progress("Looking up BPMs online…")
-    lookup_pending(conn, GetSongBPM(key))
-
-
 def _missing_bpm(conn: sqlite3.Connection, track_ids: set[int]) -> int:
     from bpmmonster import library as lib
     return sum(1 for r in lib.track_rows(conn) if r.id in track_ids and not r.bpm)
@@ -98,13 +88,10 @@ def apple_job(xml_path: str | Path, playlist_ids: list[str]) -> Job:
         from bpmmonster.pipeline import import_apple
         progress("Reading the Apple Music library…")
         rep = import_apple(conn, xml_path, playlist_ids)
-        progress("Analysing new files…")
-        analyze_pending(conn)
-        _lookup_if_key(conn, progress)
         missing = _missing_bpm(conn, _source_ids(conn, "apple"))
         n = rep.playlists
         return (f"Imported {n} playlist{'s' if n != 1 else ''}: {rep.files} files, {rep.cloud} cloud"
-                f" · {missing} still need a BPM")
+                f" · {missing} without a BPM yet")
     return run
 
 
@@ -166,10 +153,9 @@ def spotify_job(playlist_ids: list[str], playlists: dict | None = None, skip_unc
             LS.set_source_meta(conn, sid, {**LS.source_meta(conn, sid), "synced": date.today().isoformat()})
             done += 1
             cloud += rep.cloud
-        _lookup_if_key(conn, progress)
         missing = _missing_bpm(conn, _source_ids(conn, "spotify"))
         msg = f"Imported {done} Spotify playlist{'s' if done != 1 else ''}: {cloud} tracks"
         if skipped:
             msg += f" · {skipped} unchanged"
-        return msg + f" · {missing} still need a BPM"
+        return msg + f" · {missing} without a BPM yet"
     return run
