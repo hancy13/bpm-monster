@@ -93,7 +93,8 @@ def get_resolved(conn: sqlite3.Connection, track_id: int) -> dict[str, Resolved]
 def tracks_needing_analysis(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
         "SELECT id, path, file_hash FROM tracks WHERE path IS NOT NULL AND status != 'missing' "
-        "AND (analyzed_hash IS NULL OR analyzed_hash != file_hash) ORDER BY id"
+        "AND (analyzed_hash IS NULL OR analyzed_hash != file_hash "
+        "     OR (status = 'failed' AND status_reason LIKE 'MemoryError%')) ORDER BY id"
     ).fetchall()
 
 

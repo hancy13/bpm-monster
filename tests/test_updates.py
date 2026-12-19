@@ -40,3 +40,13 @@ def test_settings(tmp_path, monkeypatch):
     settings.set_update_check_enabled(False)
     settings.set_skipped_version("0.3.0")
     assert not settings.update_check_enabled() and settings.skipped_version() == "0.3.0"
+
+
+def test_analysis_workers_setting(tmp_path, monkeypatch):
+    from bpmmonster import settings
+    monkeypatch.setenv(settings.ENV_SETTINGS, str(tmp_path / "s.json"))
+    assert settings.analysis_workers() is None
+    settings.set_analysis_workers(1)
+    assert settings.analysis_workers() == 1
+    settings.set_analysis_workers(None)
+    assert settings.analysis_workers() is None

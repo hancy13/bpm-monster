@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
-from bpmmonster.analysis.analyze import WORKER_CRASHED, AnalysisResult, analyze_many
+from bpmmonster.analysis.analyze import AnalysisResult, analyze_many_retrying, is_transient
 from bpmmonster.analysis.energy import scale_energy
 from bpmmonster.harmony.camelot import parse_key
 from bpmmonster.importers.folder import scan_folder
@@ -57,7 +57,7 @@ def analyze_pending(conn: sqlite3.Connection, workers: int | None = None,
         with conn:
             if r.error:
                 T.set_status(conn, tid, "failed", r.error)
-                if not r.error.startswith(WORKER_CRASHED):
+                if not is_transient(r.error):
                     T.mark_analyzed(conn, tid, file_hash, None)  # don't retry until the file changes
             else:
                 T.set_status(conn, tid, "ok", None)
@@ -67,7 +67,7 @@ def analyze_pending(conn: sqlite3.Connection, workers: int | None = None,
         if on_result:
             on_result(r)
 
-    results = analyze_many(list(by_path), workers=workers, on_result=store)
+    results = analyze_many_retrying(list(by_path), workers=workers, on_result=store)
     if results:
         with conn:
             rescale_energy(conn)

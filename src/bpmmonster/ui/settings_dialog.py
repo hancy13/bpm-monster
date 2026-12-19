@@ -29,6 +29,13 @@ class SettingsDialog(QDialog):
         sp_row.addWidget(self.spotify_id, 1)
         sp_row.addWidget(self.disconnect_btn)
         form.addRow("Spotify Client ID", sp_row)
+        from PySide6.QtWidgets import QComboBox
+        self.workers = QComboBox()
+        self.workers.addItem("Automatic (based on free memory)", None)
+        for n in (1, 2, 3, 4):
+            self.workers.addItem(f"{n} at a time" + ("  (slowest, least memory)" if n == 1 else ""), n)
+        self.workers.setCurrentIndex(max(0, self.workers.findData(settings.analysis_workers())))
+        form.addRow("Songs analysed at once", self.workers)
         form.addRow(QLabel("Pair score weights (relative)"))
         for name, label in (("key", "Key"), ("bpm", "BPM"), ("energy", "Energy"), ("tags", "Tags / genre")):
             sp = QSpinBox()
@@ -57,6 +64,7 @@ class SettingsDialog(QDialog):
         lay.addWidget(buttons)
 
     def save(self) -> None:
+        settings.set_analysis_workers(self.workers.currentData())
         settings.set_update_check_enabled(self.check_updates.isChecked())
         if self.key_edit.text().strip():
             settings.set_getsongbpm_key(self.key_edit.text())

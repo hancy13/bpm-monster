@@ -114,3 +114,18 @@ def set_skipped_version(v: str) -> None:
     data = load()
     data["skipped_version"] = v
     save(data)
+
+
+def analysis_workers() -> int | None:
+    """Songs analysed at once, or None for automatic (based on free memory)."""
+    v = load().get("analysis_workers")
+    return int(v) if isinstance(v, int) and 1 <= v <= 8 else None
+
+
+def set_analysis_workers(n: int | None) -> None:
+    data = load()
+    if n:
+        data["analysis_workers"] = int(n)
+    else:
+        data.pop("analysis_workers", None)
+    save(data)

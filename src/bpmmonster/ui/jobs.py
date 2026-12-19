@@ -28,7 +28,8 @@ def scan_job(folder: str | Path, workers: int | None = None) -> Job:
             name = Path(r.path).name
             progress(f"Analysed {done}: {name}" + (f" (failed: {r.error})" if r.error else ""))
 
-        results = analyze_pending(conn, workers=workers, on_result=on_result)
+        from bpmmonster import settings
+        results = analyze_pending(conn, workers=workers or settings.analysis_workers(), on_result=on_result)
         return (f"{rep.added} added, {rep.updated} updated, {rep.relinked} relinked, "
                 f"{rep.missing} missing, {len(results)} analysed")
     return run
@@ -58,7 +59,8 @@ def analyze_job(workers: int | None = None) -> Job:
             done += 1
             progress(f"Analysed {done}: {Path(r.path).name}")
 
-        results = analyze_pending(conn, workers=workers, on_result=on_result)
+        from bpmmonster import settings
+        results = analyze_pending(conn, workers=workers or settings.analysis_workers(), on_result=on_result)
         failed = sum(1 for r in results if r.error)
         return f"{len(results)} analysed, {failed} failed" if results else "Everything is already analysed"
     return run
