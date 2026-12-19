@@ -110,14 +110,28 @@ def test_explain_and_bpm_mark(tmp_path):
 
 
 def test_best_next_prefers_compatible_keys(tmp_path):
+    from bpmmonster.harmony.scoring import Weights
     c = connect(tmp_path / "y.sqlite")
     ids = {}
-    for name, bpm, key in (("me", "124", "8A"), ("adj", "125", "9A"), ("clash", "124", "3B"), ("far", "150", "8A")):
+    for name, bpm, key, ts in (("me", "124", "8A", "4/4"), ("adj", "125", "9A", "4/4"),
+                               ("clash", "124", "3B", "4/4"), ("far", "150", "8A", "4/4"),
+                               ("waltz", "124", "8A", "3/4")):
         tid, _ = T.upsert_file_track(c, Info(str(tmp_path / f"{name}.wav"), name, name, "X"))
         T.set_candidate(c, tid, Candidate("bpm", bpm, Source.MANUAL, 1.0))
         T.set_candidate(c, tid, Candidate("key", key, Source.MANUAL, 1.0))
         resolve_track(c, tid)
         ids[name] = tid
-    nxt = lib.best_next(c, ids["me"])
-    assert [n.row.title for n in nxt] == ["adj", "clash"]
-    assert nxt[0].score > nxt[1].score
+    lib.set_time_signature(c, ids["waltz"], "3/4")
+    nxt = lib.best_next(c, ids["me"], weights=Weights(), pitch=False)
+    assert [n.row.title for n in nxt] == ["adj", "clash", "waltz"]
+    assert nxt[-1].score.blocked
+    lib.set_allow_hard_cut(c, ids["waltz"], True)
+    nxt = lib.best_next(c, ids["me"], weights=Weights(), pitch=False)
+    assert nxt[0].row.title == "waltz"  # same key, same tempo, now allowed
+
+
+def test_tags_edit_and_search(conn, ids):
+    lib.set_tags(conn, ids["Hung Up"], "Disco, peak time ,disco")
+    row = lib.track_detail(conn, ids["Hung Up"]).row
+    assert row.tags == ("disco", "peak time")
+    assert [r.title for r in lib.track_rows(conn, search="peak")] == ["Hung Up"]

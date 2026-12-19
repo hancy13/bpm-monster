@@ -103,6 +103,7 @@ def stylesheet(p: Palette) -> str:
     QWidget#panel QLabel#pill_ok, QLabel#pill_ok {{ background: {p.pills['ok'][0]}; color: {p.pills['ok'][1]}; border-radius: 6px; padding: 1px 7px; font-size: 11px; }}
     QWidget#panel QLabel#pill_accent, QLabel#pill_accent {{ background: {p.pills['accent'][0]}; color: {p.pills['accent'][1]}; border-radius: 6px; padding: 1px 7px; font-size: 11px; }}
     QWidget#panel QLabel#pill_warn, QLabel#pill_warn {{ background: {p.pills['warn'][0]}; color: {p.pills['warn'][1]}; border-radius: 6px; padding: 1px 7px; font-size: 11px; }}
+    QWidget#panel QLabel#pill_danger, QLabel#pill_danger {{ background: {p.pills['danger'][0]}; color: {p.pills['danger'][1]}; border-radius: 6px; padding: 1px 7px; font-size: 11px; }}
     QToolButton#more {{ border: 1px solid {p.border_strong}; border-radius: 8px; padding: 4px 10px; }}
     QSplitter::handle {{ background: transparent; width: 12px; height: 12px; }}
     QStatusBar {{ background: {p.page}; color: {p.muted}; }}

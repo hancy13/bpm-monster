@@ -56,7 +56,7 @@ class MainWindow(QMainWindow):
         tools.addWidget(more)
 
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search title, artist, genre")
+        self.search.setPlaceholderText("Search title, artist, genre, tags")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda _: self.refresh())
         self.checks_only = QPushButton("⚠  0 need checking")
@@ -164,7 +164,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addWidget(self.status_label, 1)
         self.statusBar().addPermanentWidget(self.progress)
         self.refresh()
-        widths = (34, 260, 190, 90, 60, 80, 64, 56)
+        widths = (34, 260, 190, 90, 60, 80, 64, 56, 120)
         for i, w in enumerate(widths):
             self.table.setColumnWidth(i, w)
 
@@ -319,12 +319,11 @@ class MainWindow(QMainWindow):
 
     # --- dialogs ----------------------------------------------------------
     def open_settings(self) -> None:
-        key, ok = QInputDialog.getText(
-            self, "Settings", "GetSongBPM API key (free at getsongbpm.com/api):",
-            QLineEdit.Password, settings.getsongbpm_key() or "")
-        if ok and key.strip():
-            settings.set_getsongbpm_key(key)
-            self.statusBar().showMessage("API key saved", 5000)
+        from bpmmonster.ui.settings_dialog import SettingsDialog
+        if SettingsDialog(self).exec():
+            self.statusBar().showMessage("Settings saved", 5000)
+            if self.detail.track_id is not None:
+                self.next_card.show_track(self.detail.track_id)
 
     def about(self) -> None:
         QMessageBox.about(self, "About BPM Monster",

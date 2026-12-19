@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from bpmmonster.model.values import FIELDS, Candidate, Flag, Source
 from bpmmonster.pipeline import resolve_track, set_manual
 from bpmmonster.store import lookups as L
 from bpmmonster.store import tracks as T
+
+if TYPE_CHECKING:
+    from bpmmonster.harmony.scoring import PairScore
 
 FLAG_LABELS = {
     Flag.HALF_DOUBLE: "½/×2 applied",
@@ -43,6 +47,8 @@ class TrackRow:
     flags: tuple[str, ...]
     manual: frozenset[str]
     bpm_mark: str | None = None   # "½" or "×2" when the BPM was halved/doubled
+    tags: tuple[str, ...] = ()
+    allow_hard_cut: bool = False
 
     @property
     def needs_check(self) -> bool:
@@ -79,6 +85,7 @@ def _row(conn: sqlite3.Connection, r: sqlite3.Row) -> TrackRow:
         time_signature=r["time_signature"], genre=r["genre"], status=r["status"], flags=flags,
         manual=frozenset(c.field for c in cands if c.source == Source.MANUAL),
         bpm_mark=_bpm_mark(res.get("bpm"), cands),
+        tags=tuple(T.get_tags(conn, r["id"])), allow_hard_cut=bool(r["allow_hard_cut"]),
     )
 
 
@@ -138,42 +145,54 @@ def explain(detail: "TrackDetail", field: str = "bpm") -> str | None:
 @dataclass(frozen=True)
 class NextTrack:
     row: TrackRow
-    score: int          # 0..100
-    reason: str         # tooltip breakdown
-    blocked: bool       # 3/4 next to 4/4
+    score: "PairScore"
 
 
-KEY_POINTS = {"same": 1.0, "adjacent": 0.9, "relative": 0.85, "boost": 0.6, "clash": 0.0}
+def facts(row: TrackRow, stretch_mode: str = "inherit"):
+    from bpmmonster.harmony.scoring import TrackFacts
+    return TrackFacts(
+        bpm=float(row.bpm) if row.bpm else None, key=row.key,
+        energy=float(row.energy) if row.energy else None,
+        tags=frozenset(row.tags), genre=row.genre, time_signature=row.time_signature,
+        allow_hard_cut=row.allow_hard_cut, stretch_mode=stretch_mode)
 
 
-def best_next(conn: sqlite3.Connection, track_id: int, limit: int = 4) -> list[NextTrack]:
-    """Preview of pair scoring (Milestone 4 replaces this): key 55%, BPM 30%, energy 15%."""
-    from bpmmonster.harmony.camelot import parse_key, relation
-    me = _row(conn, T.get_track(conn, track_id))
+def best_next(conn: sqlite3.Connection, track_id: int, limit: int = 4, weights=None,
+              pitch: bool | None = None) -> list[NextTrack]:
+    from bpmmonster import settings
+    from bpmmonster.harmony.scoring import score_pair
+    weights = weights or settings.weights()
+    pitch = (settings.stretch_mode() == "pitch") if pitch is None else pitch
+    me_r = T.get_track(conn, track_id)
+    me = _row(conn, me_r)
     if me.bpm is None:
         return []
-    my_bpm, my_key = float(me.bpm), parse_key(me.key)
+    a = facts(me)
+    my_bpm = float(me.bpm)
     out = []
-    for r in track_rows(conn):
-        if r.id == me.id or r.bpm is None:
+    for r in T.list_tracks(conn):
+        if r["id"] == track_id:
             continue
-        bpm = float(r.bpm)
-        diff = abs(bpm - my_bpm) / my_bpm
-        if diff > 0.08:
+        row = _row(conn, r)
+        if row.bpm is None:
             continue
-        bpm_pts = 1 - diff / 0.08
-        k = parse_key(r.key)
-        rel = relation(my_key, k) if (my_key and k) else None
-        key_pts = KEY_POINTS.get(rel, 0.3)
-        en_pts = 0.5
-        if me.energy and r.energy:
-            en_pts = max(0.0, 1 - abs(float(r.energy) - float(me.energy)) / 4)
-        score = round(100 * (0.55 * key_pts + 0.30 * bpm_pts + 0.15 * en_pts))
-        reason = (f"Key {rel or 'unknown'} ({round(55 * key_pts)}/55) · BPM {diff:.1%} apart "
-                  f"({round(30 * bpm_pts)}/30) · energy ({round(15 * en_pts)}/15)")
-        out.append(NextTrack(r, score, reason, r.time_signature != me.time_signature))
-    out.sort(key=lambda n: (n.blocked, -n.score))
+        b_bpm = float(row.bpm)
+        if min(abs(b_bpm * m - my_bpm) / my_bpm for m in (0.5, 1.0, 2.0)) > 0.10:
+            continue
+        s = score_pair(a, facts(row, r["stretch_mode"]), weights, pitch)
+        out.append(NextTrack(row, s))
+    out.sort(key=lambda n: (n.score.blocked, -n.score.total))
     return out[:limit]
+
+
+def set_tags(conn: sqlite3.Connection, track_id: int, text: str) -> None:
+    with conn:
+        T.set_tags(conn, track_id, text.split(","))
+
+
+def set_allow_hard_cut(conn: sqlite3.Connection, track_id: int, allow: bool) -> None:
+    with conn:
+        T.set_track_field(conn, track_id, "allow_hard_cut", int(allow))
 
 
 @dataclass(frozen=True)
@@ -208,9 +227,9 @@ def track_rows(conn: sqlite3.Connection, search: str = "", checks_only: bool = F
         source = [r for r in (T.get_track(conn, i) for i in ids) if r is not None]
     rows = []
     for r in source:
-        if needle and needle not in f"{r['artist']} {r['title']} {r['genre'] or ''}".lower():
-            continue
         row = _row(conn, r)
+        if needle and needle not in f"{row.artist} {row.title} {row.genre or ''} {' '.join(row.tags)}".lower():
+            continue
         if checks_only and not row.needs_check:
             continue
         rows.append(row)

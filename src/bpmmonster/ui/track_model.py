@@ -7,7 +7,7 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from bpmmonster.library import FLAG_LABELS, CHECK_FLAGS, TrackRow
 from bpmmonster.model.values import Flag
 
-COLUMNS = ("", "Title", "Artist", "BPM", "Key", "Heard key", "Energy", "Time", "Check")
+COLUMNS = ("", "Title", "Artist", "BPM", "Key", "Heard key", "Energy", "Time", "Tags", "Check")
 LOCK = "🔒"
 ID_ROLE = Qt.UserRole + 1
 SORT_ROLE = Qt.UserRole + 2
@@ -101,6 +101,8 @@ class TrackTableModel(QAbstractTableModel):
             return None
         if role == PILL_TEXT_ROLE:
             return self.data(index, Qt.DisplayRole) if name == "BPM" else None
+        if role == Qt.ToolTipRole and name == "Tags":
+            return ", ".join(r.tags) or None
         if role == Qt.ToolTipRole and name == "Check":
             return "\n".join(FLAG_LABELS.get(f, f) for f in r.flags) or None
         if role == SORT_ROLE:
@@ -126,6 +128,8 @@ class TrackTableModel(QAbstractTableModel):
             return self._mark(f"{float(r.energy):.0f}" if r.energy else None, "energy", r)
         if name == "Time":
             return r.time_signature
+        if name == "Tags":
+            return ", ".join(r.tags)
         return _check_text(r)
 
     @staticmethod

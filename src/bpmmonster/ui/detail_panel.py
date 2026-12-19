@@ -6,7 +6,7 @@ from __future__ import annotations
 import sqlite3
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
                                QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from bpmmonster import library as lib
@@ -72,6 +72,16 @@ class DetailPanel(QFrame):
         tabs.addWidget(self.time_combo)
         tabs.addWidget(self.genre_edit)
 
+        self.tags_edit = QLineEdit()
+        self.tags_edit.setPlaceholderText("Tags, comma separated (latin, peak time)")
+        self.tags_edit.editingFinished.connect(self._tags_edited)
+        self.hard_cut = QCheckBox("Allow hard cut")
+        self.hard_cut.setToolTip("Let this track sit next to a different time signature (3/4 ↔ 4/4)")
+        self.hard_cut.toggled.connect(self._hard_cut_toggled)
+        extra = QHBoxLayout()
+        extra.addWidget(self.tags_edit, 1)
+        extra.addWidget(self.hard_cut)
+
         self.cand_title = QLabel("BPM candidates")
         self.cand_title.setObjectName("section")
         self.cand_grid = QGridLayout()
@@ -89,6 +99,7 @@ class DetailPanel(QFrame):
         layout.addWidget(self.title_label)
         layout.addWidget(self.sub_label)
         layout.addLayout(tabs)
+        layout.addLayout(extra)
         layout.addWidget(self.cand_title)
         layout.addLayout(self.cand_grid)
         layout.addWidget(self.reason)
@@ -112,7 +123,8 @@ class DetailPanel(QFrame):
         _clear(self.cand_grid)
         _clear(self.buttons)
         d = self.detail
-        for w in (self.cand_title, self.reason, self.time_combo, self.genre_edit):
+        for w in (self.cand_title, self.reason, self.time_combo, self.genre_edit,
+                  self.tags_edit, self.hard_cut):
             w.setVisible(d is not None)
         for b in self.field_group.buttons():
             b.setVisible(d is not None)
@@ -132,6 +144,10 @@ class DetailPanel(QFrame):
         self.sub_label.setToolTip(d.path or "")
         self.time_combo.setCurrentText(r.time_signature)
         self.genre_edit.setText(r.genre or "")
+        self.tags_edit.setText(", ".join(r.tags))
+        self.hard_cut.blockSignals(True)
+        self.hard_cut.setChecked(r.allow_hard_cut)
+        self.hard_cut.blockSignals(False)
 
         fd = d.fields[self.field]
         self.cand_title.setText(f"{FIELD_TITLES[self.field]} candidates")
@@ -229,6 +245,15 @@ class DetailPanel(QFrame):
         if self.genre_edit.text().strip() != (self.detail.row.genre or ""):
             self._act(lambda: lib.set_genre(self.conn, self.track_id, self.genre_edit.text()))
 
+    def _tags_edited(self) -> None:
+        if self.track_id is None or self.detail is None:
+            return
+        if self.tags_edit.text() != ", ".join(self.detail.row.tags):
+            self._act(lambda: lib.set_tags(self.conn, self.track_id, self.tags_edit.text()))
+
+    def _hard_cut_toggled(self, on: bool) -> None:
+        self._act(lambda: lib.set_allow_hard_cut(self.conn, self.track_id, on))
+
 
 class NextTracksCard(QFrame):
     """Best next tracks for the selected one. Click a row to jump to it."""
@@ -243,7 +268,7 @@ class NextTracksCard(QFrame):
         self.grid = QGridLayout()
         self.grid.setHorizontalSpacing(18)
         self.grid.setVerticalSpacing(3)
-        self.note = _muted("Hover a score for its breakdown: key, BPM, energy")
+        self.note = _muted("Hover a score for its breakdown: key, BPM, energy, tags")
         self.note.setWordWrap(True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 12, 14, 14)
@@ -261,10 +286,10 @@ class NextTracksCard(QFrame):
             return
         nxt = lib.best_next(self.conn, track_id)
         if not nxt:
-            self.note.setText("Nothing within 8% BPM of this track yet.")
+            self.note.setText("Nothing within 10% BPM of this track yet.")
             return
-        self.note.setText("Hover a score for its breakdown: key, BPM, energy")
-        for j, h in enumerate(("Track", "BPM", "Key", "Score")):
+        self.note.setText("Hover a score for its breakdown: key, BPM, energy, tags")
+        for j, h in enumerate(("Track", "BPM", "Key", "Heard", "Score")):
             self.grid.addWidget(_muted(h), 0, j)
         for i, n in enumerate(nxt, start=1):
             name = QPushButton(n.row.title)
@@ -275,14 +300,21 @@ class NextTracksCard(QFrame):
             self.grid.addWidget(name, i, 0)
             self.grid.addWidget(QLabel(lib._fmt(n.row.bpm)), i, 1)
             self.grid.addWidget(QLabel(n.row.key or "–"), i, 2)
-            kind = "warn" if n.blocked else ("ok" if n.score >= 85 else "accent" if n.score >= 70 else "warn")
-            pill = QLabel(n.row.time_signature if n.blocked else str(n.score))
+            sc = n.score
+            heard = (sc.heard_key + ("≈" if sc.detuned else "")) if sc.heard_key else "–"
+            self.grid.addWidget(QLabel(heard), i, 3)
+            if sc.blocked:
+                kind = "warn"
+            elif sc.key_relation == "clash":
+                kind = "danger"
+            else:
+                kind = "ok" if sc.total >= 85 else "accent" if sc.total >= 70 else "warn"
+            pill = QLabel(n.row.time_signature if sc.blocked else str(sc.total))
             pill.setObjectName(f"pill_{kind}")
-            pill.setToolTip(("Different time signature: avoid unless you hard-cut. " if n.blocked else "")
-                            + n.reason)
+            pill.setToolTip(sc.breakdown())
             pill.setAlignment(Qt.AlignCenter)
             box = QHBoxLayout()
             box.addWidget(pill)
             box.addStretch(1)
-            self.grid.addLayout(box, i, 3)
+            self.grid.addLayout(box, i, 4)
         self.grid.setColumnStretch(0, 3)

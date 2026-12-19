@@ -1,0 +1,53 @@
+# src/bpmmonster/ui/settings_dialog.py
+"""Settings: API key, score weights, stretch mode."""
+from __future__ import annotations
+
+from PySide6.QtWidgets import (QButtonGroup, QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit,
+                               QRadioButton, QSpinBox, QVBoxLayout)
+
+from bpmmonster import settings
+from bpmmonster.harmony.scoring import Weights
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Settings")
+        self.key_edit = QLineEdit(settings.getsongbpm_key() or "")
+        self.key_edit.setEchoMode(QLineEdit.Password)
+        self.key_edit.setPlaceholderText("free at getsongbpm.com/api")
+        w = settings.weights()
+        self.spins = {}
+        form = QFormLayout()
+        form.addRow("GetSongBPM API key", self.key_edit)
+        form.addRow(QLabel("Pair score weights (relative)"))
+        for name, label in (("key", "Key"), ("bpm", "BPM"), ("energy", "Energy"), ("tags", "Tags / genre")):
+            sp = QSpinBox()
+            sp.setRange(0, 100)
+            sp.setValue(int(getattr(w, name)))
+            self.spins[name] = sp
+            form.addRow(label, sp)
+        self.pitch = QRadioButton("Pitch follows tempo (vinyl, FL Studio default)")
+        self.keylock = QRadioButton("Key lock (key stays the same)")
+        group = QButtonGroup(self)
+        group.addButton(self.pitch)
+        group.addButton(self.keylock)
+        (self.keylock if settings.stretch_mode() == "keylock" else self.pitch).setChecked(True)
+        form.addRow("When a track is stretched", self.pitch)
+        form.addRow("", self.keylock)
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self._accept)
+        buttons.rejected.connect(self.reject)
+        lay = QVBoxLayout(self)
+        lay.addLayout(form)
+        lay.addWidget(buttons)
+
+    def save(self) -> None:
+        if self.key_edit.text().strip():
+            settings.set_getsongbpm_key(self.key_edit.text())
+        settings.set_weights(Weights(**{k: float(sp.value()) for k, sp in self.spins.items()}))
+        settings.set_stretch_mode("keylock" if self.keylock.isChecked() else "pitch")
+
+    def _accept(self) -> None:
+        self.save()
+        self.accept()

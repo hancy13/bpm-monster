@@ -74,3 +74,28 @@ def test_sidebar_playlists(tmp_path, qtbot):
     win._remove_from_view([a])
     assert LS.list_track_ids(win.conn, lid) == []
     win.close()
+
+
+def test_tags_hard_cut_and_settings_dialog(tmp_path, qtbot, monkeypatch):
+    from bpmmonster import settings
+    from bpmmonster.harmony.scoring import Weights
+    from bpmmonster.ui.settings_dialog import SettingsDialog
+    monkeypatch.setenv(settings.ENV_SETTINGS, str(tmp_path / "s.json"))
+    db, a = make_db(tmp_path)
+    win = MainWindow(db)
+    qtbot.addWidget(win)
+    win.select_track(a)
+    win.detail.tags_edit.setText("latin, peak")
+    win.detail.tags_edit.editingFinished.emit()
+    assert lib.track_detail(win.conn, a).row.tags == ("latin", "peak")
+    win.detail.hard_cut.setChecked(True)
+    assert lib.track_detail(win.conn, a).row.allow_hard_cut
+
+    dlg = SettingsDialog()
+    qtbot.addWidget(dlg)
+    dlg.spins["key"].setValue(55)
+    dlg.keylock.setChecked(True)
+    dlg.save()
+    assert settings.weights() == Weights(key=55, bpm=30, energy=15, tags=15)
+    assert settings.stretch_mode() == "keylock"
+    win.close()
