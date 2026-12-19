@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS sources (
   kind TEXT NOT NULL CHECK (kind IN ('folder', 'spotify', 'apple')),
   location TEXT NOT NULL,
   name TEXT NOT NULL,
+  meta TEXT NOT NULL DEFAULT '{}',
   UNIQUE (kind, location)
 );
 CREATE TABLE IF NOT EXISTS track_tags (
@@ -90,7 +91,13 @@ CREATE TABLE IF NOT EXISTS mix_locks (
   track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
   PRIMARY KEY (list_id, track_id)
 );
-PRAGMA user_version = 5;
+CREATE TABLE IF NOT EXISTS source_tracks (
+  source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  PRIMARY KEY (source_id, track_id)
+);
+PRAGMA user_version = 6;
 """
 
 
@@ -99,4 +106,8 @@ def connect(path: str | Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(sources)")}
+    if "meta" not in cols:
+        conn.execute("ALTER TABLE sources ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'")
+        conn.commit()
     return conn

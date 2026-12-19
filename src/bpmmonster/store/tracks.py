@@ -146,3 +146,22 @@ def set_tags(conn: sqlite3.Connection, track_id: int, tags) -> None:
     clean = sorted({t.strip().lower() for t in tags if t and t.strip()})
     conn.execute("DELETE FROM track_tags WHERE track_id = ?", (track_id,))
     conn.executemany("INSERT INTO track_tags (track_id, tag) VALUES (?, ?)", [(track_id, t) for t in clean])
+
+
+META_ID_COLUMNS = {"spotify": "spotify_id", "apple": "apple_id"}
+
+
+def upsert_meta_track(conn: sqlite3.Connection, kind: str, ext_id: str, title: str, artist: str,
+                      duration: float | None, genre: str | None) -> tuple[int, str]:
+    """A track known from a streaming service. Returns (track_id, 'added' | 'updated')."""
+    col = META_ID_COLUMNS.get(kind)
+    if col is None:
+        raise ValueError(f"unknown streaming source {kind!r}")
+    row = conn.execute(f"SELECT id FROM tracks WHERE {col} = ?", (ext_id,)).fetchone()
+    if row:
+        conn.execute("UPDATE tracks SET title = ?, artist = ?, duration = COALESCE(?, duration), "
+                     "genre = COALESCE(?, genre) WHERE id = ?", (title, artist, duration, genre, row["id"]))
+        return row["id"], "updated"
+    cur = conn.execute(f"INSERT INTO tracks (title, artist, duration, genre, {col}) VALUES (?, ?, ?, ?, ?)",
+                       (title, artist, duration, genre, ext_id))
+    return cur.lastrowid, "added"

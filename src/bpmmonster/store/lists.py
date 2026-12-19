@@ -1,6 +1,7 @@
 """Playlists, mixes and folders (the library sidebar), plus imported sources."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -131,12 +132,32 @@ def _folder_prefix(location: str) -> str:
 
 def source_track_ids(conn: sqlite3.Connection, source_id: int) -> list[int]:
     s = conn.execute("SELECT * FROM sources WHERE id = ?", (source_id,)).fetchone()
-    if s is None or s["kind"] != "folder":
+    if s is None:
         return []
+    if s["kind"] != "folder":
+        return [r[0] for r in conn.execute(
+            "SELECT track_id FROM source_tracks WHERE source_id = ? ORDER BY position", (source_id,))]
     prefix = _folder_prefix(s["location"])
     return [r[0] for r in conn.execute(
         "SELECT id FROM tracks WHERE substr(path, 1, ?) = ? ORDER BY lower(artist), lower(title)",
         (len(prefix), prefix))]
+
+
+def set_source_tracks(conn: sqlite3.Connection, source_id: int, track_ids: list[int]) -> None:
+    with conn:
+        conn.execute("DELETE FROM source_tracks WHERE source_id = ?", (source_id,))
+        conn.executemany("INSERT OR IGNORE INTO source_tracks (source_id, track_id, position) VALUES (?, ?, ?)",
+                         [(source_id, t, i) for i, t in enumerate(track_ids)])
+
+
+def source_meta(conn: sqlite3.Connection, source_id: int) -> dict:
+    row = conn.execute("SELECT meta FROM sources WHERE id = ?", (source_id,)).fetchone()
+    return json.loads(row[0]) if row and row[0] else {}
+
+
+def set_source_meta(conn: sqlite3.Connection, source_id: int, meta: dict) -> None:
+    with conn:
+        conn.execute("UPDATE sources SET meta = ? WHERE id = ?", (json.dumps(meta), source_id))
 
 
 def all_sources(conn: sqlite3.Connection) -> list[SourceItem]:

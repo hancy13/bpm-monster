@@ -95,3 +95,17 @@ def test_tags(tmp_path):
     assert T.get_tags(conn, tid) == ["latin", "peak"]
     T.set_tags(conn, tid, [])
     assert T.get_tags(conn, tid) == []
+
+
+def test_upsert_meta_track(tmp_path):
+    conn = connect(tmp_path / "lib.sqlite")
+    tid, how = T.upsert_meta_track(conn, "spotify", "sp1", "Bruja", "Artist A", 201.5, None)
+    assert how == "added"
+    again, how2 = T.upsert_meta_track(conn, "spotify", "sp1", "Bruja (Remastered)", "Artist A", 201.5, "Reggaeton")
+    assert (again, how2) == (tid, "updated")
+    row = T.get_track(conn, tid)
+    assert row["path"] is None and row["spotify_id"] == "sp1"
+    assert row["title"] == "Bruja (Remastered)" and row["genre"] == "Reggaeton"
+    import pytest
+    with pytest.raises(ValueError):
+        T.upsert_meta_track(conn, "tidal", "x", "t", "a", None, None)

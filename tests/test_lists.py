@@ -73,3 +73,16 @@ def test_folder_sources(conn):
     assert [r.title for r in lib.track_rows(c, view=lib.View("source", sid))] == ["A", "B"]
     LS.remove_source(c, sid)
     assert LS.all_sources(c) == []
+
+
+def test_streaming_source_keeps_its_own_order(conn):
+    c, (a, b, cc), _ = conn
+    sid = LS.add_source(c, "spotify", "playlist:abc", "Steroids")
+    LS.set_source_tracks(c, sid, [cc, a])
+    assert LS.source_track_ids(c, sid) == [cc, a]
+    LS.set_source_meta(c, sid, {"snapshot": "s1"})
+    assert LS.source_meta(c, sid) == {"snapshot": "s1"}
+    src = LS.all_sources(c)[0]
+    assert (src.kind, src.name, src.count) == ("spotify", "Steroids", 2)
+    LS.remove_source(c, sid)
+    assert LS.source_track_ids(c, sid) == []
