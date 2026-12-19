@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+*.sqlite
+backups/
+
+# personal: contains local music paths
+tests/golden/expected.csv
