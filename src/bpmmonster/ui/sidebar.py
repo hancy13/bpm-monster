@@ -276,23 +276,15 @@ class Sidebar(QWidget):
         self.chips: dict[str, QPushButton] = {}
         chips = QHBoxLayout()
         chips.setSpacing(6)
-        for key, text in (("playlist", "Playlists"), ("mix", "Mixes"), ("source", "Imported"),
-                          ("folder", "Folders")):
+        for key, text in (("mix", "Mixes"), ("source", "Imported")):
             b = QPushButton(text)
             b.setObjectName("chip")
             b.setCheckable(True)
             b.toggled.connect(lambda checked, k=key: self._chip_toggled(k, checked))
             self.chips[key] = b
-        # two rows like the mockup, so the chips never get squeezed
-        chips = QVBoxLayout()
-        chips.setSpacing(6)
-        for keys in (("playlist", "mix", "source"), ("folder",)):
-            row = QHBoxLayout()
-            row.setSpacing(6)
-            for k in keys:
-                row.addWidget(self.chips[k])
-            row.addStretch(1)
-            chips.addLayout(row)
+        for k in ("mix", "source"):
+            chips.addWidget(self.chips[k])
+        chips.addStretch(1)
 
         self.filter = QLineEdit()
         self.filter.setPlaceholderText("Search in your library")
