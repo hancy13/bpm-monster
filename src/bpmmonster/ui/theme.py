@@ -119,9 +119,31 @@ def stylesheet(p: Palette) -> str:
     """
 
 
+# The first of these that is installed on the computer is used; otherwise the system font.
+# (Fonts aren't bundled: Expressway is a commercial Typodermic font, install it yourself.)
+PREFERRED_FONTS = ("Expressway",)
+
+
+def pick_font_family(available: list[str]) -> str | None:
+    lower = {f.lower(): f for f in available}
+    for want in PREFERRED_FONTS:
+        if want.lower() in lower:
+            return lower[want.lower()]
+        for name, real in lower.items():  # e.g. "Expressway Rg" / "Expressway Free"
+            if name.startswith(want.lower()):
+                return real
+    return None
+
+
 def apply(app: QApplication) -> Palette:
+    from PySide6.QtGui import QFontDatabase
     p = current()
     app.setStyle("Fusion")  # consistent base on Windows and macOS; the stylesheet does the rest
+    family = pick_font_family(QFontDatabase.families())
+    if family:
+        f = app.font()
+        f.setFamily(family)
+        app.setFont(f)
     app.setStyleSheet(stylesheet(p))
     return p
 
