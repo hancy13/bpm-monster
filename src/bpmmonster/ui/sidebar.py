@@ -33,7 +33,7 @@ TILE_COLORS = {
     "source": ("#EFEFED", "#5F5E5A", "#2C2C2A", "#B4B2A9"),
 }
 KIND_NAMES = {"playlist": "Playlist", "mix": "Mix", "folder": "Folder"}
-CREATABLE = ("playlist", "mix")  # folders were dropped; existing ones still show and work
+CREATABLE = ("mix",)  # folders and playlists were dropped; existing ones still show and work
 
 
 def tracks_mime(track_ids: list[int]) -> QMimeData:
@@ -488,6 +488,8 @@ class Sidebar(QWidget):
                 menu.addAction("Re-sync", lambda: self.resync_source.emit(sid))
             elif kind == "apple":
                 menu.addAction("Re-import", lambda: self.resync_source.emit(sid))
+            menu.addAction("Rename…", lambda: self._rename_source(sid))
+            menu.addSeparator()
             menu.addAction("Remove from sidebar", lambda: self._remove_source(sid))
         else:
             for k in CREATABLE:
@@ -499,6 +501,12 @@ class Sidebar(QWidget):
         current = next(l.name for l in LS.all_lists(self.conn) if l.id == list_id)
         name, ok = QInputDialog.getText(self, "BPM Monster", "New name:", text=current)
         if ok and self._guard(lambda: LS.rename_list(self.conn, list_id, name)):
+            self.reload()
+
+    def _rename_source(self, source_id: int) -> None:
+        current = next(s.name for s in LS.all_sources(self.conn) if s.id == source_id)
+        name, ok = QInputDialog.getText(self, "BPM Monster", "New name:", text=current)
+        if ok and self._guard(lambda: LS.rename_source(self.conn, source_id, name)):
             self.reload()
 
     def _pin(self, list_id: int, pinned: bool) -> None:

@@ -91,9 +91,14 @@ def read_file_info(path: str | Path) -> FileInfo:
 
 def scan_folder(root: str | Path) -> tuple[list[FileInfo], list[tuple[str, str]]]:
     """Return (infos, failures) where failures are (path, reason)."""
+    return read_files(sorted(Path(root).rglob("*")))
+
+
+def read_files(paths) -> tuple[list[FileInfo], list[tuple[str, str]]]:
+    """Like scan_folder, for the given files; anything that isn't audio is skipped."""
     infos: list[FileInfo] = []
     failures: list[tuple[str, str]] = []
-    for p in sorted(Path(root).rglob("*")):
+    for p in map(Path, paths):
         if not p.is_file() or p.suffix.lower() not in AUDIO_EXTS:
             continue
         try:

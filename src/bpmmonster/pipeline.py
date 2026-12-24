@@ -10,7 +10,7 @@ from typing import Callable
 from bpmmonster.analysis.analyze import AnalysisResult, analyze_many_retrying, is_transient
 from bpmmonster.analysis.energy import scale_energy
 from bpmmonster.harmony.camelot import parse_key
-from bpmmonster.importers.folder import scan_folder
+from bpmmonster.importers.folder import FileInfo, read_files, scan_folder
 from bpmmonster.model.values import FIELDS, Candidate, Source
 from bpmmonster.resolve.bpm import resolve_bpm
 from bpmmonster.resolve.energy import resolve_energy
@@ -29,22 +29,39 @@ class ImportReport:
     relinked: int = 0
     missing: int = 0
     failed: list[tuple[str, str]] = field(default_factory=list)
+    track_ids: list[int] = field(default_factory=list)
 
 
 def import_folder(conn: sqlite3.Connection, root: str | Path) -> ImportReport:
     infos, failures = scan_folder(root)
     rep = ImportReport(failed=list(failures))
     with conn:
-        for info in infos:
-            tid, action = T.upsert_file_track(conn, info)
-            setattr(rep, action, getattr(rep, action) + 1)
-            if info.tag_bpm:
-                T.set_candidate(conn, tid, Candidate("bpm", f"{info.tag_bpm:.2f}", Source.FILE_TAG, FILE_TAG_CONF))
-            key = parse_key(info.tag_key)
-            if key:
-                T.set_candidate(conn, tid, Candidate("key", str(key), Source.FILE_TAG, FILE_TAG_CONF))
+        _store_infos(conn, infos, rep)
         rep.missing = T.mark_missing(conn, str(root))
     return rep
+
+
+def import_files(conn: sqlite3.Connection, paths) -> ImportReport:
+    """Add just these songs, leaving the rest of their folder alone."""
+    infos, failures = read_files(paths)
+    rep = ImportReport(failed=list(failures))
+    with conn:
+        _store_infos(conn, infos, rep)
+        for tid in rep.track_ids:
+            resolve_track(conn, tid)  # tags count even if analysis has nothing to do
+    return rep
+
+
+def _store_infos(conn: sqlite3.Connection, infos: list[FileInfo], rep: ImportReport) -> None:
+    for info in infos:
+        tid, action = T.upsert_file_track(conn, info)
+        setattr(rep, action, getattr(rep, action) + 1)
+        rep.track_ids.append(tid)
+        if info.tag_bpm:
+            T.set_candidate(conn, tid, Candidate("bpm", f"{info.tag_bpm:.2f}", Source.FILE_TAG, FILE_TAG_CONF))
+        key = parse_key(info.tag_key)
+        if key:
+            T.set_candidate(conn, tid, Candidate("key", str(key), Source.FILE_TAG, FILE_TAG_CONF))
 
 
 def analyze_pending(conn: sqlite3.Connection, workers: int | None = None,

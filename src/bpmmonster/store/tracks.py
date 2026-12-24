@@ -43,6 +43,12 @@ def upsert_file_track(conn: sqlite3.Connection, info: FileInfoLike) -> tuple[int
     return cur.lastrowid, "added"
 
 
+def delete_tracks(conn: sqlite3.Connection, track_ids: list[int]) -> None:
+    """Removes tracks from the library, and from every playlist and mix (cascades). Files on disk are untouched."""
+    with conn:
+        conn.executemany("DELETE FROM tracks WHERE id = ?", [(t,) for t in track_ids])
+
+
 def get_track(conn: sqlite3.Connection, track_id: int) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
 

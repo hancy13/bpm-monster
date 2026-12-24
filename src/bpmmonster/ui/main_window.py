@@ -20,7 +20,7 @@ from bpmmonster.ui.sidebar import DropZone, ViewHeader
 from bpmmonster.ui.sidebar import Sidebar
 from bpmmonster.store import lists as LS
 from PySide6.QtWidgets import QHBoxLayout, QMenu, QPushButton, QStackedWidget, QToolButton, QVBoxLayout, QWidget
-from bpmmonster.ui.jobs import (analyze_job, apple_job, lookup_job, mix_job, scan_job, spotify_job,
+from bpmmonster.ui.jobs import (add_songs_job, analyze_job, apple_job, lookup_job, mix_job, scan_job, spotify_job,
                                spotify_playlists_job)
 from bpmmonster.ui.curve_chart import MixCard
 from bpmmonster.ui.sidebar import TRACKS_MIME
@@ -87,7 +87,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("BPM Monster")
 
         # toolbar row (inside the page, like the mockup)
-        self.act_import = self._tool("🗀  Import folder", self.import_folder)
+        self.act_import = self._tool("🗀  Import", self.import_music)
         self.act_spotify = self._tool("◉  Spotify", self.import_spotify)
         self.act_apple = self._tool("♫  Apple Music XML", self.import_apple)
         self.act_analyze = self._tool("∿  Analyze", self.analyze)
@@ -303,7 +303,7 @@ class MainWindow(QMainWindow):
             no_bpm = sum(1 for r in rows if not r.bpm)
             if no_bpm:
                 self.count_label.setText(f"{len(rows)} tracks · {no_bpm} without BPM")
-                self.count_label.setToolTip("Add the audio file (Import folder) or type the BPM in the detail "
+                self.count_label.setToolTip("Add the audio file (Import) or type the BPM in the detail "
                                             "panel to give these tracks a BPM.")
         self.header.show_view(self._view_kind_label(self.view), self._view_name(self.view), len(rows))
         empty_list = self.view.kind == "list" and not rows and not self.search.text()
@@ -426,7 +426,6 @@ class MainWindow(QMainWindow):
             add.addAction(l.name, lambda lid=l.id: self.sidebar.add_tracks_to(lid, ids))
         if self.sidebar.user_lists():
             add.addSeparator()
-        add.addAction("New playlist…", lambda: self._add_to_new("playlist", ids))
         add.addAction("New mix…", lambda: self._add_to_new("mix", ids))
         mix = self._current_mix()
         if mix is not None:
@@ -440,9 +439,10 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction(f"Look up online ({n})", lambda: self._lookup(ids, True))
         menu.addAction(f"Analyze audio ({n})", lambda: self._analyze_selected(ids))
+        menu.addSeparator()
         if self.view.kind == "list":
-            menu.addSeparator()
             menu.addAction("Remove from this list", lambda: self._remove_from_view(ids))
+        menu.addAction(f"Remove {n} from library…", lambda: self._remove_from_library(ids))
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
     def _set_locks(self, mix: int, ids: list[int], locked: bool) -> None:
@@ -457,6 +457,19 @@ class MainWindow(QMainWindow):
 
     def _remove_from_view(self, ids: list[int]) -> None:
         LS.remove_tracks(self.conn, self.view.id, ids)
+        self.sidebar.reload()
+        self.next_card.reload_sources()
+        self.refresh()
+
+    def _remove_from_library(self, ids: list[int]) -> None:
+        n = f"{len(ids)} song{'s' if len(ids) > 1 else ''}"
+        if QMessageBox.question(
+                self, "BPM Monster",
+                f"Remove {n} from BPM Monster? They also leave every playlist and mix.\n\n"
+                "Your music files are not deleted. Re-syncing or re-scanning their source can bring them back.") \
+                != QMessageBox.Yes:
+            return
+        T.delete_tracks(self.conn, ids)
         self.sidebar.reload()
         self.next_card.reload_sources()
         self.refresh()
@@ -629,6 +642,21 @@ class MainWindow(QMainWindow):
         if key:
             self._run(lookup_job(GetSongBPM(key)), "Looking up BPMs online, one track at a time…", live=True)
 
+    def import_music(self) -> None:
+        menu = QMenu(self)
+        menu.addAction("Folder…", self.import_folder)
+        _, name = self._target_list()
+        menu.addAction(f"Songs… (also adds them to “{name}”)" if name else "Songs…", self.import_songs)
+        menu.exec(self.act_import.mapToGlobal(self.act_import.rect().bottomLeft()))
+
+    def import_songs(self) -> None:
+        from bpmmonster.importers.folder import AUDIO_EXTS
+        lid, _ = self._target_list()
+        exts = " ".join(f"*{e}" for e in sorted(AUDIO_EXTS))
+        paths, _ = QFileDialog.getOpenFileNames(self, "Choose songs", "", f"Audio files ({exts})")
+        if paths:
+            self._run(add_songs_job(paths, lid), f"Adding {len(paths)} songs…", live=True)
+
     def import_folder(self) -> None:
         folder = QFileDialog.getExistingDirectory(self, "Choose a music folder")
         if folder:
@@ -665,7 +693,7 @@ class MainWindow(QMainWindow):
         local = [t for t in ids if (T.get_track(self.conn, t) or {})["path"]]
         if not local:
             QMessageBox.information(self, "BPM Monster", "These songs have no audio file to analyse. "
-                                    "Add the files with Import folder, or use Look up online.")
+                                    "Add the files with Import, or use Look up online.")
             return
         self._run(analyze_job(only_ids=local, force=True), f"Analysing {len(local)} selected songs…", live=True)
 

@@ -8,8 +8,8 @@ from typing import Callable
 
 from bpmmonster.lookup.getsongbpm import ATTRIBUTION
 from bpmmonster.lookup.run import SearchClient, lookup_pending
-from bpmmonster.pipeline import analyze_pending, import_folder
-from bpmmonster.store.lists import add_source
+from bpmmonster.pipeline import analyze_pending, import_files, import_folder
+from bpmmonster.store.lists import add_source, add_tracks
 
 Progress = Callable[[str], None]
 Job = Callable[[sqlite3.Connection, Progress], str]
@@ -32,6 +32,30 @@ def scan_job(folder: str | Path, workers: int | None = None) -> Job:
         results = analyze_pending(conn, workers=workers or settings.analysis_workers(), on_result=on_result)
         return (f"{rep.added} added, {rep.updated} updated, {rep.relinked} relinked, "
                 f"{rep.missing} missing, {len(results)} analysed")
+    return run
+
+
+def add_songs_job(paths: list[str], list_id: int | None = None, workers: int | None = None) -> Job:
+    """Import single files, put them in the open playlist or mix (if any), then analyse them."""
+    def run(conn: sqlite3.Connection, progress: Progress) -> str:
+        progress(f"Adding {len(paths)} song{'s' if len(paths) != 1 else ''}…")
+        rep = import_files(conn, paths)
+        if list_id is not None and rep.track_ids:
+            add_tracks(conn, list_id, rep.track_ids)
+        done = 0
+
+        def on_result(r):
+            nonlocal done
+            done += 1
+            name = Path(r.path).name
+            progress(f"Analysed {done}: {name}" + (f" (failed: {r.error})" if r.error else ""))
+
+        from bpmmonster import settings
+        results = analyze_pending(conn, workers=workers or settings.analysis_workers(), on_result=on_result,
+                                  only_ids=rep.track_ids) if rep.track_ids else []
+        known = rep.updated + rep.relinked
+        return (f"{rep.added} added" + (f", {known} already in your library" if known else "")
+                + f", {len(results)} analysed" + (f", {len(rep.failed)} couldn't be read" if rep.failed else ""))
     return run
 
 

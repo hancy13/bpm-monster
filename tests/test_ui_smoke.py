@@ -192,3 +192,35 @@ def test_chained_jobs_start_without_busy_popup(tmp_path, qtbot, monkeypatch):
     assert popups == []
     assert not win._busy()
     win.close()
+
+
+def test_import_songs_goes_into_the_open_playlist(tmp_path, qtbot, monkeypatch):
+    from bpmmonster.store import lists as LS
+    from bpmmonster.ui import main_window as MW
+    db, _ = make_db(tmp_path)
+    win = MainWindow(db)
+    qtbot.addWidget(win)
+    pl = LS.create_list(win.conn, "Set", "playlist")
+    seen = []
+    monkeypatch.setattr(MW.QFileDialog, "getOpenFileNames", lambda *a, **k: (["x.mp3"], ""))
+    monkeypatch.setattr(MW, "add_songs_job", lambda paths, lid: seen.append((paths, lid)))
+    monkeypatch.setattr(win, "_run", lambda *a, **k: None)
+    win.import_songs()
+    win._view_changed(lib.View("list", pl))
+    win.import_songs()
+    assert seen == [(["x.mp3"], None), (["x.mp3"], pl)]
+
+
+def test_remove_from_library_asks_first(tmp_path, qtbot, monkeypatch):
+    from bpmmonster.ui import main_window as MW
+    db, a = make_db(tmp_path)
+    win = MainWindow(db)
+    qtbot.addWidget(win)
+    win.select_track(a)
+    monkeypatch.setattr(MW.QMessageBox, "question", lambda *x, **k: MW.QMessageBox.No)
+    win._remove_from_library([a])
+    assert win.proxy.rowCount() == 2
+    monkeypatch.setattr(MW.QMessageBox, "question", lambda *x, **k: MW.QMessageBox.Yes)
+    win._remove_from_library([a])
+    assert win.proxy.rowCount() == 1
+    assert T.get_track(win.conn, a) is None

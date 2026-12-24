@@ -54,7 +54,7 @@ If something breaks after an update, delete the `.venv` folder and run the insta
 
 ## First-time setup in the app
 
-- **Import music:** click **Import folder** and choose your music folder. Analysis runs in the background.
+- **Import music:** click **Import**, then **Folder…** for a whole music folder or **Songs…** for individual files. Analysis runs in the background.
 - **Online lookup (optional, free):** get an API key at [getsongbpm.com/api](https://getsongbpm.com/api), then paste it under **⋯ → Settings**. Click **Online lookup** to check your tracks. It goes one track at a time, about one per second.
 - **Spotify (optional, free):** click **Spotify** and follow the four steps shown. You create your own app at [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard), add the redirect URI `http://127.0.0.1:8765/callback`, and paste its Client ID. You log in to Spotify in your browser; BPM Monster never sees your password.
 - **Apple Music / iTunes (optional):** in Apple Music choose **File → Library → Export Library…**, then click **Apple Music XML** in BPM Monster and pick the file.

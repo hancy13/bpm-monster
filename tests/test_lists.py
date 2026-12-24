@@ -86,3 +86,25 @@ def test_streaming_source_keeps_its_own_order(conn):
     assert (src.kind, src.name, src.count) == ("spotify", "Steroids", 2)
     LS.remove_source(c, sid)
     assert LS.source_track_ids(c, sid) == []
+
+
+def test_rename_source_survives_resync(conn):
+    c, _, _ = conn
+    sid = LS.add_source(c, "spotify", "playlist:abc", "Steroids")
+    LS.rename_source(c, sid, "  Gym  ")
+    assert LS.add_source(c, "spotify", "playlist:abc", "Steroids") == sid  # what a re-sync does
+    assert LS.all_sources(c)[0].name == "Gym"
+    with pytest.raises(ValueError):
+        LS.rename_source(c, sid, "   ")
+
+
+def test_delete_tracks_removes_them_everywhere(conn):
+    c, (a, b, cc), _ = conn
+    pl = LS.create_list(c, "Set", "playlist")
+    LS.add_tracks(c, pl, [a, b])
+    sid = LS.add_source(c, "spotify", "playlist:abc", "S")
+    LS.set_source_tracks(c, sid, [a, cc])
+    T.delete_tracks(c, [a])
+    assert T.get_track(c, a) is None
+    assert LS.list_track_ids(c, pl) == [b]
+    assert LS.source_track_ids(c, sid) == [cc]

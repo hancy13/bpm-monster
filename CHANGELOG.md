@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.1 — 2026-12-24
+
+**New**
+- **Add individual songs:** Import → **Songs…** adds just the files you pick. If a playlist or mix is open, they go into it too.
+- **Remove songs:** right-click → **Remove from library…**. Your music files are not deleted.
+- **Rename imports:** right-click an imported playlist or folder → **Rename…**. The name stays when you re-sync.
+
+**Changed**
+- The window opens wider so the Check column fits.
+- New playlists can't be created any more, only mixes (existing playlists still work).
+
 ## 0.3.0 — 2026-12-19
 
 **New**

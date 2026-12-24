@@ -166,6 +166,15 @@ def all_sources(conn: sqlite3.Connection) -> list[SourceItem]:
             for r in rows]
 
 
+def rename_source(conn: sqlite3.Connection, source_id: int, name: str) -> None:
+    """Display name only; re-syncing keeps it (add_source never overwrites a name)."""
+    name = name.strip()
+    if not name:
+        raise ValueError("Name can't be empty.")
+    with conn:
+        conn.execute("UPDATE sources SET name = ? WHERE id = ?", (name, source_id))
+
+
 def remove_source(conn: sqlite3.Connection, source_id: int) -> None:
     """Forgets the source in the sidebar. Its tracks stay in the library."""
     with conn:
