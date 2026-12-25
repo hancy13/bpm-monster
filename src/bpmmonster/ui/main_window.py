@@ -18,6 +18,7 @@ from bpmmonster.store.db import connect
 from bpmmonster.ui.detail_panel import DetailPanel, NextTracksCard
 from bpmmonster.ui.sidebar import DropZone, ViewHeader
 from bpmmonster.ui.sidebar import Sidebar
+from bpmmonster.pipeline import drop_impossible_bpms
 from bpmmonster.store import lists as LS
 from PySide6.QtWidgets import QHBoxLayout, QMenu, QPushButton, QStackedWidget, QToolButton, QVBoxLayout, QWidget
 from bpmmonster.ui.jobs import (add_songs_job, analyze_job, apple_job, lookup_job, mix_job, scan_job, spotify_job,
@@ -80,6 +81,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.db_path = Path(db_path)
         self.conn = connect(self.db_path)
+        drop_impossible_bpms(self.conn)
         self.runner: JobRunner | None = None
         self._job_active = False
         self._old_runners: list[JobRunner] = []

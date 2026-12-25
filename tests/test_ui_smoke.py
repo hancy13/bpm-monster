@@ -224,3 +224,15 @@ def test_remove_from_library_asks_first(tmp_path, qtbot, monkeypatch):
     win._remove_from_library([a])
     assert win.proxy.rowCount() == 1
     assert T.get_track(win.conn, a) is None
+
+
+def test_opening_the_app_drops_an_impossible_saved_bpm(tmp_path, qtbot):
+    db, a = make_db(tmp_path)
+    conn = connect(db)
+    with conn:
+        conn.execute("UPDATE candidates SET value = '486.00', source = 'getsongbpm' WHERE track_id = ?", (a,))
+        conn.execute("UPDATE resolved SET value = '486.00' WHERE track_id = ? AND field = 'bpm'", (a,))
+    conn.close()
+    win = MainWindow(db)
+    qtbot.addWidget(win)
+    assert lib.track_detail(win.conn, a).fields["bpm"].resolved is None

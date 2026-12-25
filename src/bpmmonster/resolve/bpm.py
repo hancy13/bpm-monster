@@ -6,6 +6,7 @@ from bpmmonster.model.values import Candidate, Flag, Resolved, Source
 
 AGREE_TOL = 0.02
 LIKELY_ZONE = (75.0, 150.0)
+POSSIBLE = (40.0, 220.0)  # online and tag values outside this are mistakes (seen: 486)
 MULTIPLIERS = (0.5, 1.0, 2.0)
 TRIPLET_MULTIPLIERS = (2 / 3, 1.5)  # only when another source supports the result
 GENRE_BONUS = 1.0
@@ -25,6 +26,7 @@ def resolve_bpm(cands: list[Candidate], genre_range: tuple[float, float] | None)
     manual = [c for c in bpm if c.source == Source.MANUAL]
     if manual:
         return Resolved(f"{float(manual[-1].value):.2f}", 1.0, ())
+    bpm = [c for c in bpm if POSSIBLE[0] <= float(c.value) <= POSSIBLE[1]]
     if not bpm:
         return Resolved(None, 0.0, (Flag.LOW_CONFIDENCE,))
 

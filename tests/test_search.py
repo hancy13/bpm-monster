@@ -69,3 +69,35 @@ def test_best_match_ignores_start_and_end_bpm():
     rising = build_order(pool, MixRequest(170, 90, 5, RISING, budget_s=0.3))
     bpms = [pool[t].bpm for t in rising.order]
     assert bpms == sorted(bpms)
+
+
+def _long_pool():
+    rnd = random.Random(11)
+    keys = [f"{n}{l}" for n in range(1, 13) for l in "AB"]
+    return {i: f(rnd.uniform(80, 170), rnd.choice(keys), None) for i in range(150)}
+
+
+def test_long_mix_does_not_dump_leftovers_at_the_end():
+    from bpmmonster.harmony.scoring import score_pair
+    from bpmmonster.ordering.curve import BEST_MATCH
+    pool = _long_pool()
+    res = build_order(pool, MixRequest(100, 128, 150, BEST_MATCH, budget_s=0.8, seed=1))
+    assert sorted(res.order) == sorted(pool)
+    diffs = [score_pair(pool[a], pool[b]).bpm_diff for a, b in zip(res.order, res.order[1:])]
+    assert max(diffs) < 0.2  # the old search left a 30% jump here; time-limited, so allow some spread
+    assert res.cost < res.greedy_cost
+    assert not any("off the curve" in n for n in res.notes)
+
+
+def test_locks_and_cost_hold_in_a_long_mix():
+    from bpmmonster.harmony.scoring import Weights
+    from bpmmonster.ordering.search import _Ctx
+    pool = _long_pool()
+    locks = {0: 5, 40: 9, 41: 77, 99: 3}
+    for shape in ("linear", "best match (any BPM)"):
+        req = MixRequest(90, 160, 100, shape, locks=locks, budget_s=0.2, seed=3)
+        res = build_order(pool, req)
+        assert len(set(res.order)) == 100
+        assert all(res.order[p] == t for p, t in locks.items())
+        if shape == "linear":  # the running total matches scoring the result from scratch
+            assert abs(res.cost - path_cost(_Ctx(pool, req, Weights(), True), res.order, res.targets)) < 1e-6

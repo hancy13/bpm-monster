@@ -96,3 +96,9 @@ def test_triplet_never_applied_from_one_source():
     r = resolve_bpm([c(88.64, Source.ANALYSIS, 0.7)], None)
     assert r.value == "88.64"
     assert Flag.TRIPLET not in r.flags
+
+
+def test_impossible_bpm_is_ignored_unless_typed_in():
+    assert resolve_bpm([c(486, Source.GETSONGBPM, 0.8)], None).value is None
+    assert resolve_bpm([c(486, Source.GETSONGBPM, 0.8), c(121, Source.ANALYSIS, 0.6)], None).value == "121.00"
+    assert resolve_bpm([c(230, Source.MANUAL, 1.0)], None).value == "230.00"

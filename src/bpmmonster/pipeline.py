@@ -12,7 +12,7 @@ from bpmmonster.analysis.energy import scale_energy
 from bpmmonster.harmony.camelot import parse_key
 from bpmmonster.importers.folder import FileInfo, read_files, scan_folder
 from bpmmonster.model.values import FIELDS, Candidate, Source
-from bpmmonster.resolve.bpm import resolve_bpm
+from bpmmonster.resolve.bpm import POSSIBLE, resolve_bpm
 from bpmmonster.resolve.energy import resolve_energy
 from bpmmonster.resolve.genres import match_genre
 from bpmmonster.resolve.key import resolve_key
@@ -106,6 +106,18 @@ def resolve_track(conn: sqlite3.Connection, track_id: int) -> None:
     T.set_resolved(conn, track_id, "bpm", resolve_bpm(cands, (genre.lo, genre.hi) if genre else None))
     T.set_resolved(conn, track_id, "key", resolve_key(cands))
     T.set_resolved(conn, track_id, "energy", resolve_energy(cands))
+
+
+def drop_impossible_bpms(conn: sqlite3.Connection) -> int:
+    """Libraries saved before impossible BPMs were ignored: decide those tracks again."""
+    ids = [r[0] for r in conn.execute(
+        "SELECT track_id FROM resolved WHERE field = 'bpm' AND value IS NOT NULL "
+        "AND (CAST(value AS REAL) < ? OR CAST(value AS REAL) > ?) AND track_id NOT IN "
+        "(SELECT track_id FROM candidates WHERE field = 'bpm' AND source = ?)", (*POSSIBLE, Source.MANUAL))]
+    with conn:
+        for tid in ids:
+            resolve_track(conn, tid)
+    return len(ids)
 
 
 def resolve_all(conn: sqlite3.Connection) -> None:
