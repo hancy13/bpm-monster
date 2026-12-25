@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.2 — 2026-12-25
+
+**Fixed**
+- **Long mixes stay smooth to the end.** Build mix order no longer piles the songs that don't fit at the end of the mix, and it avoids big BPM jumps. Mixes over 60 songs get more search time, so they take a few seconds longer to build.
+- **Impossible BPMs are ignored.** Online or tag values outside 40–220 (one song came back as 486) no longer count, and ones already saved are cleared. A BPM you type in yourself is always kept.
+- "Best match" mixes no longer show a message about tracks being off the curve.
+
+To improve a mix you already have, open it and click **Build mix order** again.
+
 ## 0.3.1 — 2026-12-24
 
 **New**
