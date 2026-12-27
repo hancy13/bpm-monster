@@ -7,7 +7,7 @@ import sqlite3
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
-                               QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget)
+                               QLabel, QLineEdit, QMessageBox, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from bpmmonster import library as lib
 from bpmmonster.model.values import Source
@@ -265,6 +265,98 @@ class DetailPanel(QFrame):
         self._act(lambda: lib.set_allow_hard_cut(self.conn, self.track_id, on))
 
 
+class _Elided:
+    """Shortens its text with … to fit, so one long name can't push the other columns out."""
+    def _init_text(self, text: str) -> None:
+        self.full_text = text
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setMinimumWidth(40)
+
+    def set_full_text(self, text: str) -> None:
+        self.full_text = text
+        self._elide()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self) -> None:
+        self.setText(self.fontMetrics().elidedText(self.full_text, Qt.ElideRight, self.width()))
+
+
+class ElidedLink(_Elided, QPushButton):
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.setObjectName("link")
+        self._init_text(text)
+
+
+class ElidedLabel(_Elided, QLabel):
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.setTextFormat(Qt.PlainText)
+        self._init_text(text)
+
+
+NEXT_SHOWN = 200
+
+
+class _NextRow:
+    """One line of the list. Lines are reused for the next song: making new ones on every click lags."""
+    def __init__(self, card: "NextTracksCard", i: int):
+        self.track_id: int | None = None
+        self.name = ElidedLink("")
+        self.name.setCursor(Qt.PointingHandCursor)
+        self.name.clicked.connect(lambda: card.picked.emit(self.track_id))
+        self.artist = ElidedLabel("")
+        self.bpm, self.key, self.heard, self.pill = QLabel(), QLabel(), QLabel(), QLabel()
+        self.pill.setAlignment(Qt.AlignCenter)
+        self.plus = QPushButton("+")
+        self.plus.setObjectName("addBtn")
+        self.plus.setFixedSize(26, 26)
+        self.plus.setCursor(Qt.PointingHandCursor)
+        self.plus.clicked.connect(lambda: card.add_after.emit(self.track_id))
+        for col, w in enumerate((self.name, self.artist, self.bpm, self.key, self.heard)):
+            card.grid.addWidget(w, i, col)
+        card.grid.addWidget(self.pill, i, 5, Qt.AlignLeft | Qt.AlignVCenter)
+        card.grid.addWidget(self.plus, i, 6)
+
+    def set_visible(self, on: bool) -> None:
+        for w in (self.name, self.artist, self.bpm, self.key, self.heard, self.pill, self.plus):
+            w.setVisible(on)
+
+    def show(self, n: "lib.NextTrack", target: str | None, in_list: set[int]) -> None:
+        row, sc = n.row, n.score
+        self.track_id = row.id
+        self.name.set_full_text(row.title)
+        self.name.setToolTip(f"{row.artist} – {row.title}")
+        self.artist.set_full_text(row.artist or "–")
+        self.artist.setToolTip(row.artist or "")
+        self.bpm.setText(lib._fmt(row.bpm))
+        self.key.setText(row.key or "–")
+        self.heard.setText((sc.heard_key + ("≈" if sc.detuned else "")) if sc.heard_key else "–")
+        if sc.blocked:
+            kind = "warn"
+        elif sc.key_relation == "clash":
+            kind = "danger"
+        else:
+            kind = "ok" if sc.total >= 85 else "accent" if sc.total >= 70 else "warn"
+        self.pill.setText(row.time_signature if sc.blocked else str(sc.total))
+        self.pill.setToolTip(sc.breakdown())
+        if self.pill.objectName() != f"pill_{kind}":
+            self.pill.setObjectName(f"pill_{kind}")
+            self.pill.style().unpolish(self.pill)  # pick up the new colour
+            self.pill.style().polish(self.pill)
+        self.plus.setText("✓" if row.id in in_list else "+")  # ✓ = already in the list
+        self.plus.setEnabled(bool(target))
+        if not target:
+            self.plus.setToolTip("Open a playlist or mix to add tracks to it")
+        elif row.id in in_list:
+            self.plus.setToolTip(f"Already in {target}. Click to move it right after the selected track")
+        else:
+            self.plus.setToolTip(f"Add to {target}, right after the selected track")
+
+
 class NextTracksCard(QFrame):
     """Best next tracks for the selected one. Click a row to jump to it; + puts it after the
     selected track in the open playlist or mix."""
@@ -282,20 +374,42 @@ class NextTracksCard(QFrame):
         title.setObjectName("title")
         self.source = QComboBox()
         self.source.setToolTip("Where suggestions come from")
+        # long playlist names must not widen this card and squeeze the selected-track one
+        self.source.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.source.setMinimumContentsLength(14)
         self.source.currentIndexChanged.connect(lambda _i: self.show_track(self.track_id))
         self.same_style = QCheckBox("Same genre / tags")
         self.same_style.setToolTip("Only tracks that share this track's genre or one of its tags")
         self.same_style.toggled.connect(lambda _on: self.show_track(self.track_id))
+        self.sort = QComboBox()
+        self.sort.addItem("Best match", "score")
+        self.sort.addItem("Closest BPM + key", "bpm_key")
+        self.sort.addItem("Closest BPM", "bpm")
+        self.sort.addItem("Closest key", "key")
+        self.sort.setToolTip("Best match: key, BPM and tags together\n"
+                             "Closest BPM + key: nearest tempo first, with clashing keys moved down\n"
+                             "Closest BPM: nearest tempo first, whatever the key\n"
+                             "Closest key: same key first, then keys that fit, clashes last\n"
+                             "Half and double speed count as close")
+        self.sort.currentIndexChanged.connect(lambda _i: self.show_track(self.track_id))
         head = QHBoxLayout()
         head.addWidget(title)
         head.addStretch(1)
         head.addWidget(_muted("From"))
-        head.addWidget(self.source)
+        head.addWidget(self.source, 1)
+        head.addWidget(_muted("Sort"))
+        head.addWidget(self.sort)
         head.addWidget(self.same_style)
         self.reload_sources()
         self.grid = QGridLayout()
         self.grid.setHorizontalSpacing(18)
         self.grid.setVerticalSpacing(3)
+        self.heads = [_muted(h) for h in ("Track", "Artist", "BPM", "Key", "Heard", "Score", "")]
+        for j, h in enumerate(self.heads):
+            self.grid.addWidget(h, 0, j)
+        self.grid.setColumnStretch(0, 3)
+        self.grid.setColumnStretch(1, 2)
+        self.rows: list[_NextRow] = []
         self.note = _muted("Hover a score for its breakdown: key, BPM, tags")
         self.note.setWordWrap(True)
         layout = QVBoxLayout(self)
@@ -308,7 +422,7 @@ class NextTracksCard(QFrame):
         inner_l.setContentsMargins(0, 0, 6, 0)
         inner_l.addLayout(self.grid)
         inner_l.addStretch(1)
-        scroll = QScrollArea()
+        scroll = self.scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -350,61 +464,37 @@ class NextTracksCard(QFrame):
 
     def show_track(self, track_id: int | None) -> None:
         self.track_id = track_id
-        _clear(self.grid)
         if track_id is None:
-            self.note.setText("Select a track to see what mixes well after it.")
+            self._fill([], "Select a track to see what mixes well after it.")
             return
-        nxt = lib.best_next(self.conn, track_id, pool=self._pool(), same_style=self.same_style.isChecked())
+        nxt = lib.best_next(self.conn, track_id, limit=NEXT_SHOWN, pool=self._pool(),
+                            same_style=self.same_style.isChecked(), sort=self.sort.currentData())
+        note = "Hover a score for its breakdown: key, BPM, tags"
         if not nxt:
+            note = "Nothing within 10% BPM of this track here. Try another source."
             if self.same_style.isChecked():
                 d = lib.track_detail(self.conn, track_id)
                 if d and not lib.style_words(d.row):
-                    self.note.setText("Give this track a genre or tags first (in the card on the left).")
-                    return
-            self.note.setText("Nothing within 10% BPM of this track here. Try another source.")
-            return
-        self.note.setText("Hover a score for its breakdown: key, BPM, tags")
-        for j, h in enumerate(("Track", "BPM", "Key", "Heard", "Score", "")):
-            self.grid.addWidget(_muted(h), 0, j)
-        target = self.target_list_name()
-        in_list = set(self.current_view_ids() or []) if target else set()
-        for i, n in enumerate(nxt, start=1):
-            name = QPushButton(n.row.title)
-            name.setObjectName("link")
-            name.setToolTip(f"{n.row.artist} – {n.row.title}")
-            name.setCursor(Qt.PointingHandCursor)
-            name.clicked.connect(lambda _=False, tid=n.row.id: self.picked.emit(tid))
-            self.grid.addWidget(name, i, 0)
-            self.grid.addWidget(QLabel(lib._fmt(n.row.bpm)), i, 1)
-            self.grid.addWidget(QLabel(n.row.key or "–"), i, 2)
-            sc = n.score
-            heard = (sc.heard_key + ("≈" if sc.detuned else "")) if sc.heard_key else "–"
-            self.grid.addWidget(QLabel(heard), i, 3)
-            if sc.blocked:
-                kind = "warn"
-            elif sc.key_relation == "clash":
-                kind = "danger"
-            else:
-                kind = "ok" if sc.total >= 85 else "accent" if sc.total >= 70 else "warn"
-            pill = QLabel(n.row.time_signature if sc.blocked else str(sc.total))
-            pill.setObjectName(f"pill_{kind}")
-            pill.setToolTip(sc.breakdown())
-            pill.setAlignment(Qt.AlignCenter)
-            box = QHBoxLayout()
-            box.addWidget(pill)
-            box.addStretch(1)
-            self.grid.addLayout(box, i, 4)
-            plus = QPushButton("✓" if n.row.id in in_list else "+")  # ✓ = already in the list
-            plus.setObjectName("addBtn")
-            plus.setFixedSize(26, 26)
-            plus.setCursor(Qt.PointingHandCursor)
-            if not target:
-                plus.setEnabled(False)
-                plus.setToolTip("Open a playlist or mix to add tracks to it")
-            elif n.row.id in in_list:
-                plus.setToolTip(f"Already in {target}. Click to move it right after the selected track")
-            else:
-                plus.setToolTip(f"Add to {target}, right after the selected track")
-            plus.clicked.connect(lambda _=False, tid=n.row.id: self.add_after.emit(tid))
-            self.grid.addWidget(plus, i, 5)
-        self.grid.setColumnStretch(0, 3)
+                    note = "Give this track a genre or tags first (in the card on the left)."
+        self._fill(nxt, note)
+
+    def _fill(self, nxt: list, note: str) -> None:
+        inner = self.scroll.widget()
+        inner.setUpdatesEnabled(False)
+        inner.hide()  # else every line shown or hidden lays out the whole list again
+        try:
+            self.scroll.verticalScrollBar().setValue(0)
+            self.note.setText(note)
+            target = self.target_list_name() if nxt else None
+            in_list = set(self.current_view_ids() or []) if target else set()
+            while len(self.rows) < len(nxt):
+                self.rows.append(_NextRow(self, len(self.rows) + 1))
+            for h in self.heads:
+                h.setVisible(bool(nxt))
+            for i, line in enumerate(self.rows):
+                if i < len(nxt):
+                    line.show(nxt[i], target, in_list)
+                line.set_visible(i < len(nxt))
+        finally:
+            inner.show()
+            inner.setUpdatesEnabled(True)

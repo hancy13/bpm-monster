@@ -84,9 +84,11 @@ class TrackTableModel(QAbstractTableModel):
         self._mix = info
         self.endResetModel()
 
-    def set_rows(self, rows: list[TrackRow]) -> None:
+    def set_rows(self, rows: list[TrackRow], mix: dict | None = None) -> None:
+        """Rows and mix overlay together, so the table is rebuilt once."""
         self.beginResetModel()
         self._rows = list(rows)
+        self._mix = mix
         self.endResetModel()
 
     def row_at(self, i: int) -> TrackRow:

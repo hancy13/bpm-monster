@@ -204,8 +204,8 @@ class MainWindow(QMainWindow):
         vsplit.addWidget(self.stack)
         vsplit.addWidget(cards_w)
         vsplit.setStretchFactor(0, 1)
-        vsplit.setStretchFactor(1, 1)
-        vsplit.setSizes([360, 400])
+        vsplit.setStretchFactor(1, 2)
+        vsplit.setSizes([250, 510])  # best next tracks get most of the height; drag the gap to change
 
         center = QWidget()
         center.setObjectName("panel")
@@ -283,8 +283,7 @@ class MainWindow(QMainWindow):
         rows = lib.track_rows(self.conn, self.search.text(), self.checks_only.isChecked(), self.view)
         mix = self._current_mix()
         was_mix = self.model.columns()[0] == "#"
-        self.model.set_rows(rows)
-        self.model.set_mix_info(self._mix_info(mix) if mix is not None else None)
+        self.model.set_rows(rows, self._mix_info(mix) if mix is not None else None)
         if was_mix != (mix is not None):
             self._apply_delegates()
             self._set_widths()
@@ -296,7 +295,8 @@ class MainWindow(QMainWindow):
                                   else "Select or create a mix first")
         if mix is not None:
             self._update_mix_card(mix)
-        checks = sum(r.needs_check for r in lib.track_rows(self.conn, "", False, self.view))
+        whole_view = not self.search.text().strip() and not self.checks_only.isChecked()
+        checks = sum(r.needs_check for r in (rows if whole_view else lib.track_rows(self.conn, "", False, self.view)))
         self.checks_only.setText(f"⚠  {checks} need checking")
         self.checks_only.setVisible(checks > 0 or self.checks_only.isChecked())
         self.count_label.setText(f"{len(rows)} tracks")
@@ -526,6 +526,7 @@ class MainWindow(QMainWindow):
         done = on_done or (lambda msg, ok: self._job_done(msg, ok))
         def finish(msg: str, ok: bool) -> None:
             self._job_active = False  # cleared before `done`, so it can start the next step
+            self.status_label.setText("")  # or the last "…" message looks like it's still running
             done(msg, ok)
         self.runner.finished.connect(lambda msg: finish(msg, True))
         self.runner.failed.connect(lambda msg: finish(msg, False))

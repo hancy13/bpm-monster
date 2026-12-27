@@ -236,3 +236,61 @@ def test_opening_the_app_drops_an_impossible_saved_bpm(tmp_path, qtbot):
     win = MainWindow(db)
     qtbot.addWidget(win)
     assert lib.track_detail(win.conn, a).fields["bpm"].resolved is None
+
+
+def test_best_next_shows_artist_and_a_long_list(tmp_path, qtbot):
+    from PySide6.QtWidgets import QLabel
+    db, a = make_db(tmp_path)
+    conn = connect(db)
+    with conn:
+        for i in range(210):
+            t = conn.execute("INSERT INTO tracks (title, artist, spotify_id) VALUES (?, ?, ?)",
+                             (f"Song {i} " + "very long " * 12, f"Artist {i}", f"next{i}")).lastrowid
+            conn.execute("INSERT INTO candidates (track_id, field, source, value, confidence) "
+                         "VALUES (?, 'bpm', 'manual', '100', 1)", (t,))
+            conn.execute("INSERT INTO candidates (track_id, field, source, value, confidence) "
+                         "VALUES (?, 'bpm', 'manual', '100', 1) ON CONFLICT DO UPDATE SET value = '100'", (a,))
+    from bpmmonster.pipeline import resolve_track
+    with conn:
+        for (t,) in conn.execute("SELECT id FROM tracks").fetchall():
+            resolve_track(conn, t)
+    conn.close()
+    win = MainWindow(db)
+    qtbot.addWidget(win)
+    win.resize(1400, 860)
+    win.show()
+    win.next_card.show_track(a)
+    qtbot.wait(50)
+    grid = win.next_card.grid
+    assert grid.rowCount() == 201  # header + 200 songs, the most it shows
+    assert grid.itemAtPosition(200, 0).widget().isVisible()
+    assert grid.itemAtPosition(0, 1).widget().text() == "Artist"
+    assert grid.itemAtPosition(1, 1).widget().full_text.startswith("Artist ")
+    title = grid.itemAtPosition(1, 0).widget()
+    assert title.text().endswith("…") and "very long" in title.toolTip()
+    assert win.next_card.height() > win.table.height()
+    sort = win.next_card.sort
+    assert [sort.itemData(i) for i in range(sort.count())] == ["score", "bpm_key", "bpm", "key"]
+    for i in range(sort.count()):
+        sort.setCurrentIndex(i)
+    win.next_card.sort.setCurrentIndex(win.next_card.sort.findData("bpm"))
+    assert win.next_card.grid.itemAtPosition(1, 0) is not None and win.next_card.track_id == a
+
+
+def test_album_message_clears_and_albumless_file_is_read_once(tmp_path, qtbot, monkeypatch):
+    db, a = make_db(tmp_path)
+    conn = connect(db)
+    with conn:
+        conn.execute("UPDATE tracks SET album = 'x'")
+        conn.execute("UPDATE tracks SET album = NULL, path = 'C:/none.wav', status = 'ok' WHERE id = ?", (a,))
+    conn.close()
+    from types import SimpleNamespace
+    monkeypatch.setattr("bpmmonster.importers.folder.read_file_info", lambda p: SimpleNamespace(album=None))
+    win = MainWindow(db)
+    qtbot.addWidget(win)
+    win.backfill_albums_if_needed()
+    assert "Reading album names" in win.status_label.text()
+    qtbot.waitUntil(lambda: not win._job_active, timeout=5000)
+    assert win.status_label.text() == ""
+    win.backfill_albums_if_needed()
+    assert not win._job_active  # nothing left to read

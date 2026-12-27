@@ -97,6 +97,33 @@ def get_resolved(conn: sqlite3.Connection, track_id: int) -> dict[str, Resolved]
     }
 
 
+def values_for(conn: sqlite3.Connection, ids) -> dict[int, tuple[dict[str, Resolved], list[Candidate], list[str]]]:
+    """get_resolved, get_candidates and get_tags for many tracks at once: 3 queries instead of 3 per track."""
+    import json
+    ids = list(ids)
+    out: dict = {i: ({}, [], []) for i in ids}
+    arg = (json.dumps(ids),)
+    where = "WHERE track_id IN (SELECT value FROM json_each(?))"
+    for r in conn.execute(f"SELECT track_id, field, value, confidence, flags FROM resolved {where}", arg):
+        out[r["track_id"]][0][r["field"]] = Resolved(
+            r["value"], r["confidence"], tuple(f for f in r["flags"].split(",") if f))
+    for r in conn.execute(f"SELECT track_id, field, value, source, confidence FROM candidates {where} "
+                          "ORDER BY field, source", arg):
+        out[r["track_id"]][1].append(Candidate(r["field"], r["value"], r["source"], r["confidence"]))
+    for r in conn.execute(f"SELECT track_id, tag FROM track_tags {where} ORDER BY tag", arg):
+        out[r["track_id"]][2].append(r["tag"])
+    return out
+
+
+def get_tracks(conn: sqlite3.Connection, ids) -> list[sqlite3.Row]:
+    """The tracks with these ids, in the same order; unknown ids are left out."""
+    import json
+    ids = list(ids)
+    found = {r["id"]: r for r in conn.execute(
+        "SELECT * FROM tracks WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(ids),))}
+    return [found[i] for i in ids if i in found]
+
+
 def tracks_needing_analysis(conn: sqlite3.Connection, only_ids=None, force: bool = False) -> list[sqlite3.Row]:
     """Local tracks to analyse. With `only_ids` + `force`, exactly those (that have a file)."""
     if only_ids is not None:

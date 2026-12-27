@@ -227,7 +227,8 @@ def import_spotify_playlist(conn: sqlite3.Connection, playlist, tracks) -> Strea
 
 
 def backfill_albums(conn: sqlite3.Connection) -> int:
-    """Read the album from the file tags of local tracks imported before albums were stored."""
+    """Read the album from the file tags of local tracks imported before albums were stored.
+    A file without one gets "", so it isn't read again on every start."""
     from bpmmonster.importers.folder import read_file_info
     n = 0
     rows = conn.execute("SELECT id, path FROM tracks WHERE album IS NULL AND path IS NOT NULL "
@@ -237,8 +238,7 @@ def backfill_albums(conn: sqlite3.Connection) -> int:
             album = read_file_info(r["path"]).album
         except Exception:
             continue
-        if album:
-            with conn:
-                conn.execute("UPDATE tracks SET album = ? WHERE id = ?", (album, r["id"]))
-            n += 1
+        with conn:
+            conn.execute("UPDATE tracks SET album = ? WHERE id = ?", (album or "", r["id"]))
+        n += bool(album)
     return n

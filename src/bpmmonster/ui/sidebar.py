@@ -337,8 +337,8 @@ class Sidebar(QWidget):
         self._kinds = {l.id: l.kind for l in lists}
 
         if chip is None and not needle:
-            checks = sum(r.needs_check for r in lib.track_rows(self.conn))
-            total = len(lib.track_rows(self.conn))
+            everything = lib.track_rows(self.conn)
+            checks, total = sum(r.needs_check for r in everything), len(everything)
             self.tree.addTopLevelItem(self._item("All tracks", lib.ALL, f"Library · {total:,} tracks", "all"))
             self.tree.addTopLevelItem(self._item("Needs checking", lib.CHECKS,
                                                  f"Smart list · {checks} tracks", "checks"))

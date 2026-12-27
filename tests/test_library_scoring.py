@@ -84,3 +84,56 @@ def test_insert_after_adds_or_moves(tmp_path):
     assert LS.list_track_ids(conn, lid) == [c, e, b, a]
     LS.insert_after(conn, lid, None, d)       # no anchor: appended
     assert LS.list_track_ids(conn, lid) == [c, e, b, a, d]
+
+
+def test_best_next_sorted_by_closest_bpm(tmp_path):
+    from bpmmonster import library as lib
+    from bpmmonster.store import db, tracks as T
+    from bpmmonster.model.values import Candidate, Source
+    from bpmmonster.pipeline import resolve_track
+    conn = db.connect(tmp_path / "x.sqlite")
+    ids = {}
+    for title, bpm, key in [("Me", "128", "8A"), ("Same key", "132", "8A"), ("Clash", "128", "2B"),
+                            ("Half", "64.5", "8A"), ("Near", "129.5", "3B"), ("Fits", "128", "9A")]:
+        with conn:
+            tid = conn.execute("INSERT INTO tracks (title, artist, path) VALUES (?, ?, ?)",
+                               (title, title, f"C:/{title}.mp3")).lastrowid
+            T.set_candidate(conn, tid, Candidate("bpm", bpm, Source.MANUAL, 1.0))
+            T.set_candidate(conn, tid, Candidate("key", key, Source.MANUAL, 1.0))
+            resolve_track(conn, tid)
+        ids[title] = tid
+    titles = lambda **k: [n.row.title for n in lib.best_next(conn, ids["Me"], pitch=False, **k)]
+    assert titles(sort="bpm_key") == ["Fits", "Half", "Same key", "Clash", "Near"]  # clashing keys move down
+    assert titles(sort="bpm") == ["Fits", "Clash", "Half", "Near", "Same key"]  # key ignored
+    assert titles(sort="key") == ["Half", "Same key", "Fits", "Clash", "Near"]
+    assert titles(sort="bpm", limit=1) == ["Fits"]  # sorted before the list is cut
+    assert titles()[-1] != "Same key"
+
+
+def test_rows_loaded_together_match_rows_loaded_one_by_one(tmp_path):
+    from bpmmonster import library as lib
+    from bpmmonster.store import db, tracks as T
+    from bpmmonster.model.values import Candidate, Source
+    from bpmmonster.pipeline import resolve_track
+    conn = db.connect(tmp_path / "x.sqlite")
+    ids = []
+    with conn:
+        for i in range(5):
+            tid = conn.execute("INSERT INTO tracks (title, artist) VALUES (?, 'A')", (f"T{i}",)).lastrowid
+            if i:  # the first has no values at all
+                T.set_candidate(conn, tid, Candidate("bpm", f"{100 + i}.00", Source.MANUAL, 1.0))
+                T.set_candidate(conn, tid, Candidate("key", "8A", Source.FILE_TAG, 0.7))
+                T.set_tags(conn, tid, ["techno", "dark"][:i])
+                resolve_track(conn, tid)
+            ids.append(tid)
+    values = T.values_for(conn, ids)
+    for tid in ids:
+        assert values[tid] == (T.get_resolved(conn, tid), T.get_candidates(conn, tid), T.get_tags(conn, tid))
+    assert [r["id"] for r in T.get_tracks(conn, [ids[3], 999, ids[0]])] == [ids[3], ids[0]]
+
+    seen = []
+    conn.set_trace_callback(seen.append)
+    rows = lib.track_rows(conn)
+    lib.best_next(conn, ids[1])
+    conn.set_trace_callback(None)
+    assert len(rows) == 5 and len(seen) < 15  # doesn't grow with the library

@@ -74,9 +74,17 @@ class TrackDetail:
     lookup: L.LookupRecord | None
 
 
+def _rows(conn: sqlite3.Connection, records: list[sqlite3.Row]) -> list[TrackRow]:
+    """_row for many tracks. Use this for lists: reading them one by one makes the window lag."""
+    values = T.values_for(conn, (r["id"] for r in records))
+    return [_make_row(r, *values[r["id"]]) for r in records]
+
+
 def _row(conn: sqlite3.Connection, r: sqlite3.Row) -> TrackRow:
-    res = T.get_resolved(conn, r["id"])
-    cands = T.get_candidates(conn, r["id"])
+    return _rows(conn, [r])[0]
+
+
+def _make_row(r: sqlite3.Row, res: dict, cands: list[Candidate], tags: list[str]) -> TrackRow:
     flags = tuple(dict.fromkeys(f for v in res.values() for f in v.flags))
     return TrackRow(
         id=r["id"], artist=r["artist"], title=r["title"], has_audio=r["path"] is not None,
@@ -86,7 +94,7 @@ def _row(conn: sqlite3.Connection, r: sqlite3.Row) -> TrackRow:
         time_signature=r["time_signature"], genre=r["genre"], status=r["status"], flags=flags,
         manual=frozenset(c.field for c in cands if c.source == Source.MANUAL),
         bpm_mark=_bpm_mark(res.get("bpm"), cands),
-        tags=tuple(T.get_tags(conn, r["id"])), allow_hard_cut=bool(r["allow_hard_cut"]),
+        tags=tuple(tags), allow_hard_cut=bool(r["allow_hard_cut"]),
         album=r["album"] if "album" in r.keys() else None,
     )
 
@@ -168,11 +176,19 @@ def style_words(row: TrackRow) -> set[str]:
     return words
 
 
+# "Closest BPM + key" sort: a clashing key counts like being this much further away in tempo,
+# a partly fitting key like a share of it.
+KEY_CLASH_AS_BPM = 0.05
+
+
 def best_next(conn: sqlite3.Connection, track_id: int, limit: int = 15, weights=None,
               pitch: bool | None = None, pool: set[int] | None = None,
-              same_style: bool = False) -> list[NextTrack]:
+              same_style: bool = False, sort: str = "score") -> list[NextTrack]:
     """Tracks that mix well after `track_id`. `pool` limits where they come from (None = whole
-    library); `same_style` keeps only tracks sharing the genre or a tag."""
+    library); `same_style` keeps only tracks sharing the genre or a tag.
+    `sort`: "score"; "bpm" = closest tempo (half/double counts as close); "key" = best fitting key,
+    closest tempo among equals; "bpm_key" = closest tempo with keys that don't fit pushed down
+    (see KEY_CLASH_AS_BPM)."""
     from bpmmonster import settings
     from bpmmonster.harmony.scoring import score_pair
     weights = weights or settings.weights()
@@ -187,10 +203,8 @@ def best_next(conn: sqlite3.Connection, track_id: int, limit: int = 15, weights=
     if same_style and not mine:
         return []
     out, seen = [], {_song_key(me)}
-    for r in T.list_tracks(conn):
-        if r["id"] == track_id or (pool is not None and r["id"] not in pool):
-            continue
-        row = _row(conn, r)
+    records = [r for r in T.list_tracks(conn) if r["id"] != track_id and (pool is None or r["id"] in pool)]
+    for r, row in zip(records, _rows(conn, records)):
         if row.bpm is None:
             continue
         if same_style and not (mine & style_words(row)):
@@ -204,7 +218,16 @@ def best_next(conn: sqlite3.Connection, track_id: int, limit: int = 15, weights=
             continue
         s = score_pair(a, facts(row, r["stretch_mode"]), weights, pitch)
         out.append(NextTrack(row, s))
-    out.sort(key=lambda n: (n.score.blocked, -n.score.total))
+    if sort == "bpm":
+        out.sort(key=lambda n: (n.score.blocked, round(n.score.bpm_diff or 0.0, 4), -n.score.total))
+    elif sort == "bpm_key":
+        def distance(n: NextTrack) -> float:
+            return (n.score.bpm_diff or 0.0) + KEY_CLASH_AS_BPM * (1 - n.score.key / 100)
+        out.sort(key=lambda n: (n.score.blocked, round(distance(n), 4), -n.score.total))
+    elif sort == "key":
+        out.sort(key=lambda n: (n.score.blocked, -n.score.key, round(n.score.bpm_diff or 0.0, 4), -n.score.total))
+    else:
+        out.sort(key=lambda n: (n.score.blocked, -n.score.total))
     return out[:limit]
 
 
@@ -291,8 +314,8 @@ def track_rows(conn: sqlite3.Connection, search: str = "", checks_only: bool = F
     if ids is None:
         source = T.list_tracks(conn)
     else:
-        source = [r for r in (T.get_track(conn, i) for i in ids) if r is not None]
-    candidates = [row for row in (_row(conn, r) for r in source) if not checks_only or row.needs_check]
+        source = T.get_tracks(conn, ids)
+    candidates = [row for row in _rows(conn, source) if not checks_only or row.needs_check]
     if not needle:
         return candidates
     # exact words/starts first; typo-tolerant only if that finds nothing (it's much slower)
@@ -375,12 +398,8 @@ def pool_track_ids(conn: sqlite3.Connection, list_id: int, pool: str) -> list[in
 
 
 def _facts_for(conn: sqlite3.Connection, ids: list[int]) -> dict:
-    out = {}
-    for tid in ids:
-        r = T.get_track(conn, tid)
-        if r is not None:
-            out[tid] = facts(_row(conn, r), r["stretch_mode"])
-    return out
+    records = T.get_tracks(conn, ids)
+    return {r["id"]: facts(row, r["stretch_mode"]) for r, row in zip(records, _rows(conn, records))}
 
 
 def _song_key(row: TrackRow) -> tuple[str, str]:
@@ -391,11 +410,8 @@ def _song_key(row: TrackRow) -> tuple[str, str]:
 def _one_per_song(conn: sqlite3.Connection, ids: list[int]) -> list[int]:
     """Duplicate files of the same song count once. Earlier ids win (locks come first)."""
     seen, out = set(), []
-    for tid in dict.fromkeys(ids):
-        r = T.get_track(conn, tid)
-        if r is None:
-            continue
-        key = _song_key(_row(conn, r))
+    for row in _rows(conn, T.get_tracks(conn, dict.fromkeys(ids))):
+        tid, key = row.id, _song_key(row)
         if key[1] and key in seen:
             continue
         seen.add(key)
