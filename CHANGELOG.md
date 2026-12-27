@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.3 — 2026-12-27
+
+**New**
+- **Longer Best next tracks list.** It shows up to 200 songs, takes up more of the window, and has an Artist column.
+- **More ways to sort it.** Best match, Closest BPM + key, Closest BPM, or Closest key.
+
+**Fixed**
+- **Much less lag.** Clicking songs, refreshing and the sidebar are several times faster in big libraries.
+- "Reading album names…" no longer stays on screen after it's done, and files without an album are only read once.
+
 ## 0.3.2 — 2026-12-25
 
 **Fixed**
